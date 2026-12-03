@@ -53,7 +53,12 @@ final class ClientHelloFingerprint {
         var cipherLength = u16(raw, position);
         position += 2;
         for (var offset = 0; offset + 1 < cipherLength; offset += 2) {
-            hello.cipherSuites.add(u16(raw, position + offset));
+            // GREASE ciphers are randomised per connection, so JA3 and JA4 both drop them.
+            // Leaving one in changes the count and the cipher hash.
+            var cipher = u16(raw, position + offset);
+            if (!isGrease(cipher)) {
+                hello.cipherSuites.add(cipher);
+            }
         }
         position += cipherLength;
 
@@ -157,7 +162,9 @@ final class ClientHelloFingerprint {
                 + versionCode()
                 + (hasServerName ? "d" : "i")
                 + String.format(Locale.ROOT, "%02d", Math.min(cipherSuites.size(), 99))
-                + String.format(Locale.ROOT, "%02d", Math.min(hashableExtensions().size(), 99))
+                // The count covers every non-GREASE extension, SNI and ALPN included;
+                // only the hash below leaves those two out.
+                + String.format(Locale.ROOT, "%02d", Math.min(extensions.size(), 99))
                 + alpnCode();
 
         var ciphers = sha256(joinHex(sorted(cipherSuites)));

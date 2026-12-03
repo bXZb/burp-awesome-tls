@@ -11,6 +11,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.awt.datatransfer.StringSelection;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -220,6 +221,15 @@ public class SettingsTab {
         labelCapturedFingerprint = new JLabel(" ");
         labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         form.field(labelCapturedFingerprint);
+
+        var buttonCopyCaptured = new JButton("Copy captured hex");
+        buttonCopyCaptured.setToolTipText("Copy the captured ClientHello to the clipboard, ready to paste into the field above.");
+        buttonCopyCaptured.addActionListener(e -> copyCapturedHello());
+
+        var copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        copyRow.setOpaque(false);
+        copyRow.add(buttonCopyCaptured);
+        form.field(copyRow);
 
         form.section("Server");
         form.caption("Listen address (restart required)");
@@ -642,6 +652,25 @@ public class SettingsTab {
         }
 
         updateEffectiveFingerprint();
+    }
+
+    private void copyCapturedHello() {
+        try {
+            var hex = ServerLibrary.INSTANCE.GetInterceptedClientHello();
+            if (hex == null || hex.isEmpty()) {
+                labelCaptureState.setText("nothing captured yet - browse through the relay once");
+                labelCaptureState.setForeground(WARNING);
+                return;
+            }
+
+            Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new StringSelection(hex), null);
+            labelCaptureState.setText("copied " + hex.length() + " hex characters to the clipboard");
+            labelCaptureState.setForeground(SUCCESS);
+        } catch (Throwable t) {
+            labelCaptureState.setText("copy failed: " + t);
+            labelCaptureState.setForeground(DANGER);
+        }
     }
 
     private void checkReachable(String address, JLabel label) {
