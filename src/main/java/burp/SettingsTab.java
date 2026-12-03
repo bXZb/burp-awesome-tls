@@ -168,6 +168,7 @@ public class SettingsTab {
         form.caption("HTTP timeout (seconds)");
         spinnerHttpTimeout = new JSpinner(new SpinnerNumberModel(30, 1, 600, 1));
         spinnerHttpTimeout.setToolTipText("How long a dial waits for the connection to complete.");
+        alignLeft(spinnerHttpTimeout);
         form.field(spinnerHttpTimeout);
 
         form.section("Outbound");
@@ -183,6 +184,7 @@ public class SettingsTab {
         textFieldProxyHost.setToolTipText("Hostname or IP of the upstream proxy, e.g. 127.0.0.1");
         spinnerProxyPort = new JSpinner(new SpinnerNumberModel(1080, 1, 65535, 1));
         spinnerProxyPort.setPreferredSize(new Dimension(84, spinnerProxyPort.getPreferredSize().height));
+        alignLeft(spinnerProxyPort);
 
         var endpointRow = new JPanel(new BorderLayout(6, 0));
         endpointRow.setOpaque(false);
@@ -743,6 +745,14 @@ public class SettingsTab {
         var label = new JLabel(" ");
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
         return label;
+    }
+
+    // Number editors right-align their text field, which looks wrong in a form where
+    // every other value starts at the left edge.
+    private static void alignLeft(JSpinner spinner) {
+        if (spinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
+            editor.getTextField().setHorizontalAlignment(JTextField.LEFT);
+        }
     }
 
     private static void addStacked(JPanel panel, JComponent component, int bottomInset) {
