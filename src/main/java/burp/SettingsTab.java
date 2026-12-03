@@ -17,9 +17,12 @@ import java.net.Socket;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
@@ -28,6 +31,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -41,7 +45,6 @@ public class SettingsTab {
     private static final Color DANGER = new Color(0xC62828);
 
     private static final String PROXY_NONE = "None";
-    private static final String PROXY_CUSTOM = "Custom URL";
 
     private final Settings settings;
     private final JTabbedPane tabbedPane = new JTabbedPane();
@@ -59,12 +62,15 @@ public class SettingsTab {
     private JSpinner spinnerHttpTimeout;
 
     private JComboBox<String> comboBoxProxyScheme;
+    private JLabel labelProxyWarning;
     private JPanel panelEndpoint;
     private JTextField textFieldProxyHost;
     private JSpinner spinnerProxyPort;
     private JLabel labelProxyReachability;
-    private JPanel panelCustomUrl;
-    private JTextField textFieldExternalProxyUrl;
+    private JCheckBox checkBoxProxyAuth;
+    private JPanel panelAuthFields;
+    private JTextField textFieldProxyUsername;
+    private JPasswordField textFieldProxyPassword;
 
     private JLabel labelSettingsStatus;
 
@@ -180,11 +186,14 @@ public class SettingsTab {
         form.section("Outbound");
         form.caption("Protocol");
         comboBoxProxyScheme = new JComboBox<>(new String[]{
-                PROXY_NONE, "HTTP", "HTTPS", "SOCKS5", "SOCKS5h", PROXY_CUSTOM
+                PROXY_NONE, "HTTP", "HTTPS", "SOCKS5", "SOCKS5h"
         });
-        comboBoxProxyScheme.setToolTipText("How outbound connections reach the internet. Pick Custom URL for anything the three fields cannot express, such as credentials.");
+        comboBoxProxyScheme.setToolTipText("How outbound connections reach the internet.");
         comboBoxProxyScheme.addActionListener(e -> updateProxyFields());
         form.field(comboBoxProxyScheme);
+
+        labelProxyWarning = smallLabel();
+        form.field(labelProxyWarning);
 
         textFieldProxyHost = new JTextField();
         textFieldProxyHost.setToolTipText("Hostname or IP of the upstream proxy, e.g. 127.0.0.1");
@@ -201,22 +210,29 @@ public class SettingsTab {
         portRow.add(spinnerProxyPort);
         endpointRow.add(portRow, BorderLayout.EAST);
 
+        checkBoxProxyAuth = new JCheckBox("Proxy requires authentication");
+        checkBoxProxyAuth.setToolTipText("Send a username and password to the proxy. Unchecked means no credentials, whatever the fields below contain.");
+        checkBoxProxyAuth.addActionListener(e -> updateProxyFields());
+
+        textFieldProxyUsername = new JTextField();
+        textFieldProxyPassword = new JPasswordField();
+
+        panelAuthFields = new JPanel(new GridBagLayout());
+        panelAuthFields.setOpaque(false);
+        addStacked(panelAuthFields, captionLabel("Username"), 2);
+        addStacked(panelAuthFields, textFieldProxyUsername, 6);
+        addStacked(panelAuthFields, captionLabel("Password"), 2);
+        addStacked(panelAuthFields, textFieldProxyPassword, 0);
+
         labelProxyReachability = smallLabel();
         panelEndpoint = new JPanel(new GridBagLayout());
         panelEndpoint.setOpaque(false);
         addStacked(panelEndpoint, captionLabel("Proxy address"), 2);
         addStacked(panelEndpoint, endpointRow, 2);
-        addStacked(panelEndpoint, labelProxyReachability, 0);
+        addStacked(panelEndpoint, labelProxyReachability, 6);
+        addStacked(panelEndpoint, checkBoxProxyAuth, 6);
+        addStacked(panelEndpoint, panelAuthFields, 0);
         form.field(panelEndpoint);
-
-        textFieldExternalProxyUrl = new JTextField();
-        textFieldExternalProxyUrl.setToolTipText("Raw proxy URL, e.g. socks5://user:pass@127.0.0.1:1080");
-
-        panelCustomUrl = new JPanel(new GridBagLayout());
-        panelCustomUrl.setOpaque(false);
-        addStacked(panelCustomUrl, captionLabel("Custom proxy URL"), 2);
-        addStacked(panelCustomUrl, textFieldExternalProxyUrl, 0);
-        form.field(panelCustomUrl);
 
         form.section(" ");
         var saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -391,16 +407,15 @@ public class SettingsTab {
     }
 
     private void updateProxyFields() {
-        if (panelEndpoint == null || panelCustomUrl == null) {
+        if (panelEndpoint == null) {
             return;
         }
 
-        var scheme = selectedProxyScheme();
-        var custom = PROXY_CUSTOM.equals(comboBoxProxyScheme.getSelectedItem());
-        var none = scheme.isEmpty();
-
-        panelEndpoint.setVisible(!custom && !none);
-        panelCustomUrl.setVisible(custom);
+        var enabled = !selectedProxyScheme().isEmpty();
+        panelEndpoint.setVisible(enabled);
+        if (panelAuthFields != null) {
+            panelAuthFields.setVisible(enabled && checkBoxProxyAuth.isSelected());
+        }
 
         var parent = panelEndpoint.getParent();
         if (parent != null) {
@@ -419,56 +434,66 @@ public class SettingsTab {
             case "HTTPS" -> "https";
             case "SOCKS5" -> "socks5";
             case "SOCKS5h" -> "socks5h";
-            case PROXY_CUSTOM -> "custom";
             default -> "";
         };
     }
 
     private void loadProxyUrl(String url) {
+        checkBoxProxyAuth.setSelected(false);
+        textFieldProxyUsername.setText("");
+        textFieldProxyPassword.setText("");
+        labelProxyWarning.setText(" ");
+
         if (url == null || url.isBlank()) {
             comboBoxProxyScheme.setSelectedItem(PROXY_NONE);
             textFieldProxyHost.setText("127.0.0.1");
             spinnerProxyPort.setValue(1080);
-            textFieldExternalProxyUrl.setText("");
             return;
         }
 
         try {
             var uri = new URI(url.trim());
-            var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
-            var expressible = switch (scheme) {
-                case "http", "https", "socks5", "socks5h" -> true;
-                default -> false;
-            };
-
-            // Credentials, IPv6 literals and unknown schemes do not fit the three fields,
-            // so keep the raw value editable rather than losing it on the next save.
-            if (!expressible || uri.getUserInfo() != null || uri.getHost() == null || uri.getPort() <= 0) {
-                comboBoxProxyScheme.setSelectedItem(PROXY_CUSTOM);
-                textFieldExternalProxyUrl.setText(url);
-                return;
-            }
-
-            comboBoxProxyScheme.setSelectedItem(switch (scheme) {
+            var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            var display = switch (scheme) {
                 case "http" -> "HTTP";
                 case "https" -> "HTTPS";
                 case "socks5" -> "SOCKS5";
-                default -> "SOCKS5h";
-            });
+                case "socks5h" -> "SOCKS5h";
+                default -> null;
+            };
+
+            if (display == null || uri.getHost() == null || uri.getPort() <= 0) {
+                rejectProxyUrl(url);
+                return;
+            }
+
+            comboBoxProxyScheme.setSelectedItem(display);
             textFieldProxyHost.setText(uri.getHost());
             spinnerProxyPort.setValue(uri.getPort());
-            textFieldExternalProxyUrl.setText(url);
+
+            var userInfo = uri.getUserInfo();
+            if (userInfo != null && !userInfo.isEmpty()) {
+                checkBoxProxyAuth.setSelected(true);
+                var separator = userInfo.indexOf(':');
+                if (separator < 0) {
+                    textFieldProxyUsername.setText(decodeUserInfo(userInfo));
+                } else {
+                    textFieldProxyUsername.setText(decodeUserInfo(userInfo.substring(0, separator)));
+                    textFieldProxyPassword.setText(decodeUserInfo(userInfo.substring(separator + 1)));
+                }
+            }
         } catch (URISyntaxException e) {
-            comboBoxProxyScheme.setSelectedItem(PROXY_CUSTOM);
-            textFieldExternalProxyUrl.setText(url);
+            rejectProxyUrl(url);
         }
     }
 
-    private String composeProxyUrl() {
-        if (PROXY_CUSTOM.equals(comboBoxProxyScheme.getSelectedItem())) {
-            return textFieldExternalProxyUrl.getText().trim();
-        }
+    private void rejectProxyUrl(String url) {
+        comboBoxProxyScheme.setSelectedItem(PROXY_NONE);
+        labelProxyWarning.setText("Saved proxy URL could not be read: " + url);
+        labelProxyWarning.setForeground(WARNING);
+    }
 
+    private String composeProxyUrl() {
         var scheme = selectedProxyScheme();
         if (scheme.isEmpty()) {
             return "";
@@ -478,7 +503,33 @@ public class SettingsTab {
         if (host.isEmpty()) {
             return "";
         }
-        return scheme + "://" + host + ":" + spinnerProxyPort.getValue();
+
+        var credentials = "";
+        if (checkBoxProxyAuth.isSelected()) {
+            var username = textFieldProxyUsername.getText().trim();
+            if (!username.isEmpty()) {
+                credentials = encodeUserInfo(username);
+                var password = new String(textFieldProxyPassword.getPassword());
+                if (!password.isEmpty()) {
+                    credentials += ":" + encodeUserInfo(password);
+                }
+                credentials += "@";
+            }
+        }
+
+        return scheme + "://" + credentials + host + ":" + spinnerProxyPort.getValue();
+    }
+
+    private static String encodeUserInfo(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String decodeUserInfo(String value) {
+        try {
+            return URLDecoder.decode(value, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return value;
+        }
     }
 
     private void saveAll() {
@@ -511,7 +562,7 @@ public class SettingsTab {
         checkReachable(settings.getBurpProxyAddress(), labelBurpProxyState);
 
         var scheme = selectedProxyScheme();
-        if (scheme.isEmpty() || "custom".equals(scheme)) {
+        if (scheme.isEmpty()) {
             labelProxyReachability.setText(" ");
         } else {
             checkReachable(textFieldProxyHost.getText().trim() + ":" + spinnerProxyPort.getValue(), labelProxyReachability);
