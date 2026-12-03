@@ -51,7 +51,6 @@ public class SettingsTab {
     private JComponent root;
 
     private JLabel labelPath;
-    private JLabel labelPathHint;
 
     private JComboBox<String> comboBoxFingerprint;
     private JLabel labelFingerprintWarning;
@@ -117,11 +116,11 @@ public class SettingsTab {
         labelPath.setFont(labelPath.getFont().deriveFont(Font.BOLD, 12f));
         form.field(labelPath);
 
-        labelPathHint = new JLabel("<html>Point the browser's proxy at the relay so its ClientHello can be captured. "
-                + "Burp forwards every request to the spoof server, which is where the TLS handshake actually happens.</html>");
-        labelPathHint.setFont(labelPathHint.getFont().deriveFont(Font.PLAIN, 11f));
-        labelPathHint.setForeground(disabledColor());
-        form.field(labelPathHint);
+        // Two plain labels rather than one HTML JLabel: label HTML depends on the look and
+        // feel routing through BasicHTML, which a custom theme is free not to do, and the
+        // tags then show up verbatim.
+        form.caption("Point the browser's proxy at the relay so its ClientHello can be captured.");
+        form.field(captionLabel("Burp forwards every request to the spoof server, which is where the TLS handshake actually happens."));
 
         form.section("Fingerprint");
         form.caption("Profile");
