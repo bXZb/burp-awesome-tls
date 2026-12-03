@@ -131,7 +131,7 @@ public class SettingsTab {
             updateEffectiveFingerprint();
         });
         buttonTest = new JButton("Test");
-        buttonTest.setToolTipText("Send a request through the configured pipeline and report the resulting JA3 and JA4.");
+        buttonTest.setToolTipText("Send a request through the pipeline as currently configured in this form, saved or not, and report the JA3 and JA4.");
         buttonTest.addActionListener(e -> runTest());
 
         var fingerprintRow = new JPanel(new BorderLayout(6, 0));
@@ -231,6 +231,7 @@ public class SettingsTab {
         spinnerHttpTimeout = new JSpinner(new SpinnerNumberModel(30, 1, 600, 1));
         spinnerHttpTimeout.setToolTipText("How long a dial waits for the connection to complete.");
         alignLeft(spinnerHttpTimeout);
+        disableGrouping(spinnerHttpTimeout);
         form.field(spinnerHttpTimeout);
 
         form.section("Outbound");
@@ -250,6 +251,7 @@ public class SettingsTab {
         spinnerProxyPort = new JSpinner(new SpinnerNumberModel(1080, 1, 65535, 1));
         spinnerProxyPort.setPreferredSize(new Dimension(84, spinnerProxyPort.getPreferredSize().height));
         alignLeft(spinnerProxyPort);
+        disableGrouping(spinnerProxyPort);
 
         var endpointRow = new JPanel(new BorderLayout(6, 0));
         endpointRow.setOpaque(false);
@@ -735,7 +737,7 @@ public class SettingsTab {
 
     private String testFingerprint() throws IOException, InterruptedException, GeneralSecurityException {
         var target = new URL("https://tls.peet.ws/api/all");
-        var config = Extension.buildTransportConfig(settings, target, new String[0]);
+        var config = currentTransportConfig(target, new String[0]);
         var spoofUri = URI.create("https://" + settings.getSpoofProxyAddress() + target.getPath());
 
         var client = HttpClient.newBuilder()
@@ -759,6 +761,29 @@ public class SettingsTab {
             return "unexpected response: " + abbreviate(response.body());
         }
         return "ja3 " + ja3 + "    ja4 " + ja4;
+    }
+
+    /**
+     * Builds the configuration from what the form currently shows rather than from saved
+     * settings, so Test exercises the profile you just picked instead of the last saved one.
+     */
+    private TransportConfig currentTransportConfig(URL requestURL, String[] headerOrder) {
+        var fingerprint = (String) comboBoxFingerprint.getSelectedItem();
+
+        var config = new TransportConfig();
+        config.Fingerprint = fingerprint == null ? "default" : fingerprint;
+        config.HexClientHello = textAreaHexClientHello.getText().trim();
+        config.HttpTimeout = (int) spinnerHttpTimeout.getValue();
+        config.UseInterceptedFingerprint = checkBoxUseInterceptedFingerprint.isSelected();
+        config.BurpAddr = textFieldBurpProxyAddress.getText().trim();
+        config.InterceptProxyAddr = textFieldInterceptProxyAddress.getText().trim();
+        config.ExternalProxyUrl = composeProxyUrl();
+        config.Host = requestURL.getPort() == -1
+                ? requestURL.getHost()
+                : requestURL.getHost() + ":" + requestURL.getPort();
+        config.Scheme = requestURL.getProtocol();
+        config.HeaderOrder = headerOrder;
+        return config;
     }
 
     private static String firstMatch(Pattern pattern, String body) {
@@ -877,6 +902,14 @@ public class SettingsTab {
     private static void alignLeft(JSpinner spinner) {
         if (spinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
             editor.getTextField().setHorizontalAlignment(JTextField.LEFT);
+        }
+    }
+
+    // A port of 10808 renders as "10,808" otherwise, which the spinner then refuses to
+    // parse back, so the value silently reverts.
+    private static void disableGrouping(JSpinner spinner) {
+        if (spinner.getEditor() instanceof JSpinner.NumberEditor editor) {
+            editor.getFormat().setGroupingUsed(false);
         }
     }
 
