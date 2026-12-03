@@ -12,8 +12,10 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -23,36 +25,56 @@ import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 public class SettingsTab {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final Pattern JA3_PATTERN = Pattern.compile("\"ja3_hash\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern JA4_PATTERN = Pattern.compile("\"ja4\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern DIGITS = Pattern.compile("\\d+");
     private static final Color SUCCESS = new Color(0x2E7D32);
     private static final Color WARNING = new Color(0xB26A00);
     private static final Color DANGER = new Color(0xC62828);
 
+    private static final String PROXY_NONE = "None";
+    private static final String PROXY_CUSTOM = "Custom URL";
+
     private final Settings settings;
     private final JTabbedPane tabbedPane = new JTabbedPane();
+    private final Map<String, String> latestByFamily = new HashMap<>();
 
     private JComboBox<String> comboBoxFingerprint;
     private JLabel labelFingerprintWarning;
+    private JLabel labelFingerprintHint;
     private JButton buttonTest;
     private JLabel labelTestResult;
     private JTextArea textAreaHexClientHello;
     private JLabel labelHexCount;
     private JTextField textFieldSpoofProxyAddress;
     private JSpinner spinnerHttpTimeout;
+
+    private JComboBox<String> comboBoxProxyScheme;
+    private JPanel panelEndpoint;
+    private JTextField textFieldProxyHost;
+    private JSpinner spinnerProxyPort;
+    private JLabel labelProxyReachability;
+    private JPanel panelCustomUrl;
     private JTextField textFieldExternalProxyUrl;
+
     private JLabel labelSettingsStatus;
 
     private JCheckBox checkBoxUseInterceptedFingerprint;
     private JTextField textFieldInterceptProxyAddress;
     private JTextField textFieldBurpProxyAddress;
+    private JLabel labelBurpProxyState;
     private JLabel labelProxyState;
     private JLabel labelCaptureState;
     private JLabel labelAdvancedStatus;
+
     private boolean nativeUnavailable;
 
     public SettingsTab(Settings settings) {
@@ -81,6 +103,7 @@ public class SettingsTab {
         form.caption("Profile");
         comboBoxFingerprint = new JComboBox<>();
         comboBoxFingerprint.setToolTipText("TLS fingerprint to impersonate. Ignored when a custom ClientHello is set below.");
+        comboBoxFingerprint.addActionListener(e -> updateFingerprintHint());
         buttonTest = new JButton("Test");
         buttonTest.setToolTipText("Send a request through the configured pipeline and report the resulting JA3 and JA4.");
         buttonTest.addActionListener(e -> runTest());
@@ -91,9 +114,11 @@ public class SettingsTab {
         fingerprintRow.add(buttonTest, BorderLayout.EAST);
         form.field(fingerprintRow);
 
-        labelFingerprintWarning = new JLabel(" ");
-        labelFingerprintWarning.setFont(labelFingerprintWarning.getFont().deriveFont(Font.PLAIN, 11f));
+        labelFingerprintWarning = smallLabel();
         form.field(labelFingerprintWarning);
+
+        labelFingerprintHint = smallLabel();
+        form.field(labelFingerprintHint);
 
         labelTestResult = new JLabel(" ");
         labelTestResult.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
@@ -103,7 +128,7 @@ public class SettingsTab {
         textAreaHexClientHello = new JTextArea(4, 40);
         textAreaHexClientHello.setLineWrap(true);
         textAreaHexClientHello.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        textAreaHexClientHello.setToolTipText("Optional raw ClientHello as a hex stream. When set, it overrides the fingerprint above.");
+        textAreaHexClientHello.setToolTipText("Optional raw ClientHello as a hex stream. When set, it overrides the profile above.");
         textAreaHexClientHello.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -130,8 +155,7 @@ public class SettingsTab {
         var buttonClearHex = new JButton("Clear");
         buttonClearHex.addActionListener(e -> textAreaHexClientHello.setText(""));
         hexFooter.add(buttonClearHex);
-        labelHexCount = new JLabel(" ");
-        labelHexCount.setFont(labelHexCount.getFont().deriveFont(Font.PLAIN, 11f));
+        labelHexCount = smallLabel();
         hexFooter.add(labelHexCount);
         form.field(hexFooter);
 
@@ -147,10 +171,44 @@ public class SettingsTab {
         form.field(spinnerHttpTimeout);
 
         form.section("Outbound");
-        form.caption("External proxy URL");
+        form.caption("Protocol");
+        comboBoxProxyScheme = new JComboBox<>(new String[]{
+                PROXY_NONE, "HTTP", "HTTPS", "SOCKS5", "SOCKS5h", PROXY_CUSTOM
+        });
+        comboBoxProxyScheme.setToolTipText("How outbound connections reach the internet. Pick Custom URL for anything the three fields cannot express, such as credentials.");
+        comboBoxProxyScheme.addActionListener(e -> updateProxyFields());
+        form.field(comboBoxProxyScheme);
+
+        textFieldProxyHost = new JTextField();
+        textFieldProxyHost.setToolTipText("Hostname or IP of the upstream proxy, e.g. 127.0.0.1");
+        spinnerProxyPort = new JSpinner(new SpinnerNumberModel(1080, 1, 65535, 1));
+        spinnerProxyPort.setPreferredSize(new Dimension(84, spinnerProxyPort.getPreferredSize().height));
+
+        var endpointRow = new JPanel(new BorderLayout(6, 0));
+        endpointRow.setOpaque(false);
+        endpointRow.add(textFieldProxyHost, BorderLayout.CENTER);
+        var portRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        portRow.setOpaque(false);
+        portRow.add(new JLabel(":"));
+        portRow.add(spinnerProxyPort);
+        endpointRow.add(portRow, BorderLayout.EAST);
+
+        labelProxyReachability = smallLabel();
+        panelEndpoint = new JPanel(new GridBagLayout());
+        panelEndpoint.setOpaque(false);
+        addStacked(panelEndpoint, captionLabel("Proxy address"), 2);
+        addStacked(panelEndpoint, endpointRow, 2);
+        addStacked(panelEndpoint, labelProxyReachability, 0);
+        form.field(panelEndpoint);
+
         textFieldExternalProxyUrl = new JTextField();
-        textFieldExternalProxyUrl.setToolTipText("Upstream proxy for outbound requests, e.g. socks5://127.0.0.1:1080 or http://127.0.0.1:8080");
-        form.field(textFieldExternalProxyUrl);
+        textFieldExternalProxyUrl.setToolTipText("Raw proxy URL, e.g. socks5://user:pass@127.0.0.1:1080");
+
+        panelCustomUrl = new JPanel(new GridBagLayout());
+        panelCustomUrl.setOpaque(false);
+        addStacked(panelCustomUrl, captionLabel("Custom proxy URL"), 2);
+        addStacked(panelCustomUrl, textFieldExternalProxyUrl, 0);
+        form.field(panelCustomUrl);
 
         form.section(" ");
         var saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -158,7 +216,7 @@ public class SettingsTab {
         var buttonSave = new JButton("Save");
         buttonSave.addActionListener(e -> saveAll());
         saveRow.add(buttonSave);
-        labelSettingsStatus = statusLabel();
+        labelSettingsStatus = smallLabel();
         saveRow.add(labelSettingsStatus);
         form.field(saveRow);
 
@@ -180,15 +238,16 @@ public class SettingsTab {
 
         form.caption("Burp proxy address");
         textFieldBurpProxyAddress = new JTextField();
-        textFieldBurpProxyAddress.setToolTipText("Address of Burp's own proxy listener, which the relay forwards to.");
+        textFieldBurpProxyAddress.setToolTipText("Address of Burp's own proxy listener, which the relay forwards to. The Extensions API cannot list listeners, so this is filled in by hand.");
         form.field(textFieldBurpProxyAddress);
 
+        labelBurpProxyState = smallLabel();
+        form.field(labelBurpProxyState);
+
         form.section("Status");
-        labelProxyState = new JLabel(" ");
-        labelProxyState.setFont(labelProxyState.getFont().deriveFont(Font.PLAIN, 11f));
+        labelProxyState = smallLabel();
         form.field(labelProxyState);
-        labelCaptureState = new JLabel(" ");
-        labelCaptureState.setFont(labelCaptureState.getFont().deriveFont(Font.PLAIN, 11f));
+        labelCaptureState = smallLabel();
         form.field(labelCaptureState);
 
         form.section(" ");
@@ -200,7 +259,7 @@ public class SettingsTab {
         buttonRefresh.addActionListener(e -> refreshStatus());
         saveRow.add(buttonSave);
         saveRow.add(buttonRefresh);
-        labelAdvancedStatus = statusLabel();
+        labelAdvancedStatus = smallLabel();
         saveRow.add(labelAdvancedStatus);
         form.field(saveRow);
 
@@ -210,7 +269,6 @@ public class SettingsTab {
     private void load() {
         textFieldSpoofProxyAddress.setText(settings.getSpoofProxyAddress());
         textAreaHexClientHello.setText(settings.getHexClientHello());
-        textFieldExternalProxyUrl.setText(settings.getExternalProxyUrl());
         spinnerHttpTimeout.setValue(settings.getHttpTimeout());
         textFieldInterceptProxyAddress.setText(settings.getInterceptProxyAddress());
         textFieldBurpProxyAddress.setText(settings.getBurpProxyAddress());
@@ -218,6 +276,9 @@ public class SettingsTab {
 
         populateFingerprints();
         selectFingerprint(settings.getFingerprint());
+        updateFingerprintHint();
+        loadProxyUrl(settings.getExternalProxyUrl());
+        updateProxyFields();
         updateHexCount();
     }
 
@@ -233,6 +294,7 @@ public class SettingsTab {
             labelFingerprintWarning.setText("Native library unavailable: " + t);
             labelFingerprintWarning.setForeground(DANGER);
         }
+        computeLatestProfiles(fingerprints);
         comboBoxFingerprint.setModel(new DefaultComboBoxModel<>(fingerprints));
     }
 
@@ -255,6 +317,42 @@ public class SettingsTab {
         labelFingerprintWarning.setForeground(WARNING);
     }
 
+    private void computeLatestProfiles(String[] profiles) {
+        latestByFamily.clear();
+        for (var profile : profiles) {
+            var version = versionOf(profile);
+            if (version.isEmpty()) {
+                continue;
+            }
+            var family = familyOf(profile);
+            var current = latestByFamily.get(family);
+            if (current == null || compareVersions(version, versionOf(current)) > 0) {
+                latestByFamily.put(family, profile);
+            }
+        }
+    }
+
+    private void updateFingerprintHint() {
+        if (labelFingerprintHint == null) {
+            return;
+        }
+
+        var selected = (String) comboBoxFingerprint.getSelectedItem();
+        var latest = latestByFamily.get(familyOf(selected));
+        if (latest == null) {
+            labelFingerprintHint.setText(" ");
+            return;
+        }
+
+        if (latest.equals(selected)) {
+            labelFingerprintHint.setText("newest of its family");
+            labelFingerprintHint.setForeground(SUCCESS);
+        } else {
+            labelFingerprintHint.setText("older than " + latest);
+            labelFingerprintHint.setForeground(WARNING);
+        }
+    }
+
     private void updateHexCount() {
         if (labelHexCount == null) {
             return;
@@ -263,13 +361,104 @@ public class SettingsTab {
         labelHexCount.setText(length == 0 ? "empty" : length + " characters");
     }
 
+    private void updateProxyFields() {
+        if (panelEndpoint == null || panelCustomUrl == null) {
+            return;
+        }
+
+        var scheme = selectedProxyScheme();
+        var custom = PROXY_CUSTOM.equals(comboBoxProxyScheme.getSelectedItem());
+        var none = scheme.isEmpty();
+
+        panelEndpoint.setVisible(!custom && !none);
+        panelCustomUrl.setVisible(custom);
+
+        var parent = panelEndpoint.getParent();
+        if (parent != null) {
+            parent.revalidate();
+            parent.repaint();
+        }
+    }
+
+    private String selectedProxyScheme() {
+        var selected = (String) comboBoxProxyScheme.getSelectedItem();
+        if (selected == null) {
+            return "";
+        }
+        return switch (selected) {
+            case "HTTP" -> "http";
+            case "HTTPS" -> "https";
+            case "SOCKS5" -> "socks5";
+            case "SOCKS5h" -> "socks5h";
+            case PROXY_CUSTOM -> "custom";
+            default -> "";
+        };
+    }
+
+    private void loadProxyUrl(String url) {
+        if (url == null || url.isBlank()) {
+            comboBoxProxyScheme.setSelectedItem(PROXY_NONE);
+            textFieldProxyHost.setText("127.0.0.1");
+            spinnerProxyPort.setValue(1080);
+            textFieldExternalProxyUrl.setText("");
+            return;
+        }
+
+        try {
+            var uri = new URI(url.trim());
+            var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+            var expressible = switch (scheme) {
+                case "http", "https", "socks5", "socks5h" -> true;
+                default -> false;
+            };
+
+            // Credentials, IPv6 literals and unknown schemes do not fit the three fields,
+            // so keep the raw value editable rather than losing it on the next save.
+            if (!expressible || uri.getUserInfo() != null || uri.getHost() == null || uri.getPort() <= 0) {
+                comboBoxProxyScheme.setSelectedItem(PROXY_CUSTOM);
+                textFieldExternalProxyUrl.setText(url);
+                return;
+            }
+
+            comboBoxProxyScheme.setSelectedItem(switch (scheme) {
+                case "http" -> "HTTP";
+                case "https" -> "HTTPS";
+                case "socks5" -> "SOCKS5";
+                default -> "SOCKS5h";
+            });
+            textFieldProxyHost.setText(uri.getHost());
+            spinnerProxyPort.setValue(uri.getPort());
+            textFieldExternalProxyUrl.setText(url);
+        } catch (URISyntaxException e) {
+            comboBoxProxyScheme.setSelectedItem(PROXY_CUSTOM);
+            textFieldExternalProxyUrl.setText(url);
+        }
+    }
+
+    private String composeProxyUrl() {
+        if (PROXY_CUSTOM.equals(comboBoxProxyScheme.getSelectedItem())) {
+            return textFieldExternalProxyUrl.getText().trim();
+        }
+
+        var scheme = selectedProxyScheme();
+        if (scheme.isEmpty()) {
+            return "";
+        }
+
+        var host = textFieldProxyHost.getText().trim();
+        if (host.isEmpty()) {
+            return "";
+        }
+        return scheme + "://" + host + ":" + spinnerProxyPort.getValue();
+    }
+
     private void saveAll() {
         var fingerprint = (String) comboBoxFingerprint.getSelectedItem();
 
         settings.setSpoofProxyAddress(textFieldSpoofProxyAddress.getText().trim());
         settings.setFingerprint(fingerprint == null ? "default" : fingerprint);
         settings.setHexClientHello(textAreaHexClientHello.getText().trim());
-        settings.setExternalProxyUrl(textFieldExternalProxyUrl.getText().trim());
+        settings.setExternalProxyUrl(composeProxyUrl());
         settings.setHttpTimeout((int) spinnerHttpTimeout.getValue());
         settings.setInterceptProxyAddress(textFieldInterceptProxyAddress.getText().trim());
         settings.setBurpProxyAddress(textFieldBurpProxyAddress.getText().trim());
@@ -277,6 +466,7 @@ public class SettingsTab {
 
         showSaved(labelSettingsStatus);
         showSaved(labelAdvancedStatus);
+        refreshStatus();
     }
 
     private void showSaved(JLabel label) {
@@ -287,6 +477,15 @@ public class SettingsTab {
     private void refreshStatus() {
         if (labelProxyState == null) {
             return;
+        }
+
+        checkReachable(settings.getBurpProxyAddress(), labelBurpProxyState);
+
+        var scheme = selectedProxyScheme();
+        if (scheme.isEmpty() || "custom".equals(scheme)) {
+            labelProxyReachability.setText(" ");
+        } else {
+            checkReachable(textFieldProxyHost.getText().trim() + ":" + spinnerProxyPort.getValue(), labelProxyReachability);
         }
 
         boolean running;
@@ -306,13 +505,78 @@ public class SettingsTab {
             labelProxyState.setForeground(SUCCESS);
         } else {
             labelProxyState.setText("not listening");
-            labelProxyState.setForeground(UIManager.getColor("Label.disabledForeground"));
+            labelProxyState.setForeground(disabledColor());
         }
 
         if (captured > 0) {
             labelCaptureState.setText("captured ClientHello: " + captured + " hex characters");
         } else {
             labelCaptureState.setText("captured ClientHello: none yet");
+        }
+    }
+
+    private void checkReachable(String address, JLabel label) {
+        if (label == null) {
+            return;
+        }
+        if (parseAddress(address) == null) {
+            label.setText("address not set");
+            label.setForeground(disabledColor());
+            return;
+        }
+
+        label.setText("checking...");
+        label.setForeground(disabledColor());
+
+        new Thread(() -> {
+            var reachable = isReachable(address, 800);
+            SwingUtilities.invokeLater(() -> {
+                label.setText(reachable ? "reachable" : "not reachable");
+                label.setForeground(reachable ? SUCCESS : DANGER);
+            });
+        }, "awesome-tls-reachability").start();
+    }
+
+    private static boolean isReachable(String address, int timeoutMillis) {
+        var target = parseAddress(address);
+        if (target == null) {
+            return false;
+        }
+        try (var socket = new Socket()) {
+            socket.connect(target, timeoutMillis);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static InetSocketAddress parseAddress(String address) {
+        var text = address == null ? "" : address.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+
+        var separator = text.lastIndexOf(':');
+        if (separator <= 0 || separator == text.length() - 1) {
+            return null;
+        }
+
+        var host = text.substring(0, separator);
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        if (host.isEmpty()) {
+            return null;
+        }
+
+        try {
+            var port = Integer.parseInt(text.substring(separator + 1));
+            if (port < 1 || port > 65535) {
+                return null;
+            }
+            return new InetSocketAddress(host, port);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
@@ -380,6 +644,50 @@ public class SettingsTab {
         return single.length() > 120 ? single.substring(0, 120) + "..." : single;
     }
 
+    private static String familyOf(String profile) {
+        if (profile == null) {
+            return "";
+        }
+        var family = new StringBuilder();
+        for (var part : profile.split("_")) {
+            if (DIGITS.matcher(part).matches()) {
+                break;
+            }
+            if (family.length() > 0) {
+                family.append('_');
+            }
+            family.append(part);
+        }
+        return family.toString();
+    }
+
+    private static List<Integer> versionOf(String profile) {
+        var numbers = new ArrayList<Integer>();
+        if (profile == null) {
+            return numbers;
+        }
+        for (var part : profile.split("_")) {
+            if (DIGITS.matcher(part).matches()) {
+                try {
+                    numbers.add(Integer.parseInt(part));
+                } catch (NumberFormatException ignored) {
+                    // A segment too large for an int is not a version we care about.
+                }
+            }
+        }
+        return numbers;
+    }
+
+    private static int compareVersions(List<Integer> left, List<Integer> right) {
+        for (var i = 0; i < Math.min(left.size(), right.size()); i++) {
+            var result = Integer.compare(left.get(i), right.get(i));
+            if (result != 0) {
+                return result;
+            }
+        }
+        return Integer.compare(left.size(), right.size());
+    }
+
     // The spoof server presents its own self-signed CA for awesometls/localhost, so
     // neither the chain nor the 127.0.0.1 hostname would verify.
     private static SSLContext trustAllContext() throws GeneralSecurityException {
@@ -419,10 +727,34 @@ public class SettingsTab {
         return context;
     }
 
-    private static JLabel statusLabel() {
+    private static Color disabledColor() {
+        var color = UIManager.getColor("Label.disabledForeground");
+        return color == null ? Color.GRAY : color;
+    }
+
+    private static JLabel captionLabel(String text) {
+        var label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
+        label.setForeground(disabledColor());
+        return label;
+    }
+
+    private static JLabel smallLabel() {
         var label = new JLabel(" ");
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
         return label;
+    }
+
+    private static void addStacked(JPanel panel, JComponent component, int bottomInset) {
+        var gc = new GridBagConstraints();
+        gc.gridx = 0;
+        gc.gridy = GridBagConstraints.RELATIVE;
+        gc.weightx = 1;
+        gc.weighty = 0;
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.anchor = GridBagConstraints.WEST;
+        gc.insets = new Insets(0, 0, bottomInset, 0);
+        panel.add(component, gc);
     }
 
     /**
@@ -447,11 +779,7 @@ public class SettingsTab {
         }
 
         Form caption(String text) {
-            var label = new JLabel(text);
-            label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
-            var foreground = UIManager.getColor("Label.disabledForeground");
-            label.setForeground(foreground == null ? Color.GRAY : foreground);
-            add(label, 0);
+            add(captionLabel(text), 0);
             return this;
         }
 
