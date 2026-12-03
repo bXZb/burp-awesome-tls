@@ -1,6 +1,9 @@
 apply plugin: 'java'
 
 repositories {
+    // Maven Central rate limits shared CI egress addresses with 429s often enough that
+    // builds fail before compilation starts. Google's mirror serves the same artifacts.
+    maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
     mavenCentral()
 }
 
