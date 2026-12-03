@@ -32,10 +32,6 @@ copy() {
   echo "copied $binaryPath to $resourcePath"
 }
 
-copy_macos() {
-  copy "server-darwin-amd64.dylib" "darwin-x86-64" "lib"
-}
-
 copy_macos_arm64() {
   copy "server-darwin-arm64.dylib" "darwin-aarch64" "lib"
 }
@@ -64,11 +60,11 @@ copy_windows_386() {
   copy "server-windows-386.dll" "win32-x86"
 }
 
-# build separate jar files per platform
-cleanup
-copy_macos
-buildJar "macos-amd64"
+copy_windows_arm64() {
+  copy "server-windows-arm64.dll" "win32-aarch64"
+}
 
+# build separate jar files per platform
 cleanup
 copy_macos_arm64
 buildJar "macos-arm64"
@@ -94,17 +90,21 @@ copy_windows_amd64
 buildJar "windows-amd64"
 
 cleanup
+copy_windows_arm64
+buildJar "windows-arm64"
+
+cleanup
 copy_windows_386
 buildJar "windows-i386"
 
 # build single cross-platform fat jar
 cleanup
-copy_macos
 copy_macos_arm64
 copy_linux_386
 copy_linux_amd64
 copy_linux_arm
 copy_linux_arm64
 copy_windows_amd64
+copy_windows_arm64
 copy_windows_386
 buildJar "fat"

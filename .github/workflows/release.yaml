@@ -21,7 +21,7 @@ jobs:
           dest: build
           pkg: cmd
           prefix: server
-          targets: windows/386,windows/amd64,linux/386,linux/amd64,linux/arm,linux/arm64,darwin/amd64,darwin/arm64
+          targets: windows/386,windows/amd64,windows/arm64,linux/386,linux/amd64,linux/arm,linux/arm64,darwin/arm64
           # Prints the build commands as compilation progresses (default false)
           x: true
           ldflags: -w
@@ -59,10 +59,10 @@ jobs:
             jar: linux-arm64
           - runner: windows-latest
             jar: windows-amd64
+          - runner: windows-11-arm
+            jar: windows-arm64
           - runner: macos-latest
             jar: macos-arm64
-          - runner: macos-15-intel
-            jar: macos-amd64
     steps:
       - uses: actions/checkout@v7
       - name: Download jar files
