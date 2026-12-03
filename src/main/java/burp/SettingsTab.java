@@ -54,6 +54,7 @@ public class SettingsTab {
     private JLabel labelTestResult;
     private JTextArea textAreaHexClientHello;
     private JLabel labelHexCount;
+    private JLabel labelHexFingerprint;
     private JTextField textFieldSpoofProxyAddress;
     private JSpinner spinnerHttpTimeout;
 
@@ -73,6 +74,7 @@ public class SettingsTab {
     private JLabel labelBurpProxyState;
     private JLabel labelProxyState;
     private JLabel labelCaptureState;
+    private JLabel labelCapturedFingerprint;
     private JLabel labelAdvancedStatus;
 
     private boolean nativeUnavailable;
@@ -158,6 +160,10 @@ public class SettingsTab {
         labelHexCount = smallLabel();
         hexFooter.add(labelHexCount);
         form.field(hexFooter);
+
+        labelHexFingerprint = smallLabel();
+        labelHexFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        form.field(labelHexFingerprint);
 
         form.section("Server");
         form.caption("Listen address (restart required)");
@@ -251,6 +257,9 @@ public class SettingsTab {
         form.field(labelProxyState);
         labelCaptureState = smallLabel();
         form.field(labelCaptureState);
+        labelCapturedFingerprint = smallLabel();
+        labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        form.field(labelCapturedFingerprint);
 
         form.section(" ");
         var saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -356,11 +365,29 @@ public class SettingsTab {
     }
 
     private void updateHexCount() {
-        if (labelHexCount == null) {
+        if (labelHexCount == null || labelHexFingerprint == null) {
             return;
         }
-        var length = textAreaHexClientHello.getText().trim().length();
-        labelHexCount.setText(length == 0 ? "empty" : length + " characters");
+        var text = textAreaHexClientHello.getText().trim();
+        labelHexCount.setText(text.isEmpty() ? "empty" : text.length() + " characters");
+        labelHexFingerprint.setText(describeFingerprint(text, false));
+    }
+
+    /**
+     * Derives JA3 and JA4 from a hex ClientHello locally. No network request, no
+     * dependency on tls.peet.ws being reachable.
+     */
+    private static String describeFingerprint(String hexText, boolean reportErrors) {
+        if (hexText == null || hexText.isBlank()) {
+            return " ";
+        }
+        try {
+            var compact = hexText.replaceAll("\\s", "");
+            var fingerprint = ClientHelloFingerprint.parse(java.util.HexFormat.of().parseHex(compact));
+            return "ja3 " + fingerprint.ja3() + "    ja4 " + fingerprint.ja4();
+        } catch (RuntimeException e) {
+            return reportErrors ? "cannot parse ClientHello: " + e.getMessage() : " ";
+        }
     }
 
     private void updateProxyFields() {
@@ -492,13 +519,16 @@ public class SettingsTab {
 
         boolean running;
         int captured;
+        String capturedHello;
         try {
             running = ServerLibrary.INSTANCE.IsInterceptProxyRunning() != 0;
             captured = ServerLibrary.INSTANCE.GetInterceptedClientHelloLength();
+            capturedHello = ServerLibrary.INSTANCE.GetInterceptedClientHello();
         } catch (Throwable t) {
             labelProxyState.setText("Native library unavailable: " + t);
             labelProxyState.setForeground(DANGER);
             labelCaptureState.setText(" ");
+            labelCapturedFingerprint.setText(" ");
             return;
         }
 
@@ -512,8 +542,10 @@ public class SettingsTab {
 
         if (captured > 0) {
             labelCaptureState.setText("captured ClientHello: " + captured + " hex characters");
+            labelCapturedFingerprint.setText(describeFingerprint(capturedHello, true));
         } else {
             labelCaptureState.setText("captured ClientHello: none yet");
+            labelCapturedFingerprint.setText(" ");
         }
     }
 

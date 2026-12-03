@@ -59,3 +59,8 @@ func IsInterceptProxyRunning() C.int {
 func GetInterceptedClientHelloLength() C.int {
 	return C.int(server.InterceptedClientHelloLength())
 }
+
+//export GetInterceptedClientHello
+func GetInterceptedClientHello() *C.char {
+	return C.CString(server.InterceptedClientHello())
+}

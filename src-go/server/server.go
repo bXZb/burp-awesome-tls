@@ -198,6 +198,15 @@ func InterceptedClientHelloLength() int {
 	return len(proxy.getTLSFingerprint())
 }
 
+// InterceptedClientHello returns the last captured ClientHello as a hex string, so the
+// extension can derive its fingerprint locally instead of asking a remote service.
+func InterceptedClientHello() string {
+	if proxy == nil {
+		return ""
+	}
+	return proxy.getTLSFingerprint()
+}
+
 func StopServer() error {
 	return s.Shutdown(context.Background())
 }

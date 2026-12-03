@@ -17,5 +17,7 @@ public interface ServerLibrary extends Library {
 
     int GetInterceptedClientHelloLength();
 
+    String GetInterceptedClientHello();
+
     void SmokeTest();
 }
