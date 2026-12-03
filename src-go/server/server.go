@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 
 	fhttp "github.com/bogdanfinn/fhttp"
@@ -26,6 +27,16 @@ func init() {
 }
 
 func StartServer(addr string) error {
+	return StartServerWithIntercept(addr, "", "")
+}
+
+// StartServerWithIntercept starts the spoof server and, when interceptAddr is not
+// empty, the intercept proxy as well.
+//
+// The proxy is started only after the spoof server's listener is bound and before
+// Serve starts blocking, so a browser connecting to the intercept address can never
+// be forwarded to a backend that is not accepting connections yet.
+func StartServerWithIntercept(addr, interceptAddr, burpAddr string) error {
 	if addr == "" {
 		return fmt.Errorf("address must be provided")
 	}
@@ -53,6 +64,16 @@ func StartServer(addr string) error {
 	listener, err := net.Listen("tcp", s.Addr)
 	if err != nil {
 		return fmt.Errorf("listen, err: %w", err)
+	}
+
+	if interceptAddr != "" {
+		if perr := StartProxy(interceptAddr, burpAddr); perr != nil {
+			// A broken intercept proxy must not take down the spoof server: requests
+			// still go through, they just fall back to the configured fingerprint.
+			log.Printf("intercept proxy, err: %v", perr)
+		} else {
+			isProxyOn = true
+		}
 	}
 
 	tlsListener := utls.NewListener(listener, s.TLSConfig)

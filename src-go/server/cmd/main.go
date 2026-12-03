@@ -18,8 +18,12 @@ func main() {
 }
 
 //export StartServer
-func StartServer(spoofAddr *C.char) *C.char {
-	if err := server.StartServer(C.GoString(spoofAddr)); err != nil {
+func StartServer(spoofAddr, interceptAddr, burpAddr *C.char) *C.char {
+	if err := server.StartServerWithIntercept(
+		C.GoString(spoofAddr),
+		C.GoString(interceptAddr),
+		C.GoString(burpAddr),
+	); err != nil {
 		return C.CString(err.Error())
 	}
 	return C.CString("")

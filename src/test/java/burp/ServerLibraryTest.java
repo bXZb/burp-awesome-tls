@@ -45,7 +45,7 @@ class ServerLibraryTest {
     @Test
     void startsServesAndStopsServer() throws Exception {
         var address = "127.0.0.1:" + freePort();
-        var serverResult = CompletableFuture.supplyAsync(() -> ServerLibrary.INSTANCE.StartServer(address));
+        var serverResult = CompletableFuture.supplyAsync(() -> ServerLibrary.INSTANCE.StartServer(address, "", ""));
 
         var client = HttpClient.newBuilder().sslContext(trustAllContext()).build();
         var request = HttpRequest.newBuilder(URI.create("https://" + address + "/")).build();

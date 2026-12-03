@@ -48,7 +48,10 @@ public class Extension implements BurpExtension {
         });
 
         new Thread(() -> {
-            var err = ServerLibrary.INSTANCE.StartServer(settings.getSpoofProxyAddress());
+            var err = ServerLibrary.INSTANCE.StartServer(
+                    settings.getSpoofProxyAddress(),
+                    settings.getUseInterceptedFingerprint() ? settings.getInterceptProxyAddress() : "",
+                    settings.getBurpProxyAddress());
             if (!err.isEmpty()) {
                 api.logging().logToError(err);
                 var isGraceful = err.contains("Server stopped") || err.contains("address already in use");
