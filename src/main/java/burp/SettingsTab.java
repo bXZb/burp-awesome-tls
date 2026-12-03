@@ -47,8 +47,11 @@ public class SettingsTab {
     private static final String PROXY_NONE = "None";
 
     private final Settings settings;
-    private final JTabbedPane tabbedPane = new JTabbedPane();
     private final Map<String, String> latestByFamily = new HashMap<>();
+    private JComponent root;
+
+    private JLabel labelPath;
+    private JLabel labelPathHint;
 
     private JComboBox<String> comboBoxFingerprint;
     private JLabel labelFingerprintWarning;
@@ -58,6 +61,16 @@ public class SettingsTab {
     private JTextArea textAreaHexClientHello;
     private JLabel labelHexCount;
     private JLabel labelHexFingerprint;
+    private JLabel labelEffective;
+
+    private JCheckBox checkBoxUseInterceptedFingerprint;
+    private JTextField textFieldInterceptProxyAddress;
+    private JTextField textFieldBurpProxyAddress;
+    private JLabel labelBurpProxyState;
+    private JLabel labelProxyState;
+    private JLabel labelCaptureState;
+    private JLabel labelCapturedFingerprint;
+
     private JTextField textFieldSpoofProxyAddress;
     private JSpinner spinnerHttpTimeout;
 
@@ -72,46 +85,52 @@ public class SettingsTab {
     private JTextField textFieldProxyUsername;
     private JPasswordField textFieldProxyPassword;
 
-    private JLabel labelSettingsStatus;
+    private JLabel labelStatus;
 
-    private JCheckBox checkBoxUseInterceptedFingerprint;
-    private JTextField textFieldInterceptProxyAddress;
-    private JTextField textFieldBurpProxyAddress;
-    private JLabel labelBurpProxyState;
-    private JLabel labelProxyState;
-    private JLabel labelCaptureState;
-    private JLabel labelCapturedFingerprint;
-    private JLabel labelAdvancedStatus;
-
+    private int lastCapturedLength;
     private boolean nativeUnavailable;
 
     public SettingsTab(Settings settings) {
         this.settings = settings;
 
-        tabbedPane.addTab("Settings", buildSettingsPanel());
-        tabbedPane.addTab("Advanced", buildAdvancedPanel());
-        tabbedPane.addChangeListener(e -> {
-            if (tabbedPane.getSelectedIndex() == 1) {
-                refreshStatus();
-            }
-        });
+        var panel = buildPanel();
+        var scroll = new JScrollPane(panel);
+        scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        this.root = scroll;
 
         load();
         refreshStatus();
     }
 
     public JComponent getUI() {
-        return tabbedPane;
+        return root;
     }
 
-    private JPanel buildSettingsPanel() {
+    private JPanel buildPanel() {
         var form = new Form();
+
+        // The path is the first thing to read: it answers most "why is nothing
+        // happening" questions, and everything below only makes sense in its context.
+        form.section("Traffic path");
+        labelPath = new JLabel("Browser  >  8886 relay  >  8080 Burp  >  8887 spoof  >  Target");
+        labelPath.setFont(labelPath.getFont().deriveFont(Font.BOLD, 12f));
+        form.field(labelPath);
+
+        labelPathHint = new JLabel("<html>Point the browser's proxy at the relay so its ClientHello can be captured. "
+                + "Burp forwards every request to the spoof server, which is where the TLS handshake actually happens.</html>");
+        labelPathHint.setFont(labelPathHint.getFont().deriveFont(Font.PLAIN, 11f));
+        labelPathHint.setForeground(disabledColor());
+        form.field(labelPathHint);
 
         form.section("Fingerprint");
         form.caption("Profile");
         comboBoxFingerprint = new JComboBox<>();
         comboBoxFingerprint.setToolTipText("TLS fingerprint to impersonate. Ignored when a custom ClientHello is set below.");
-        comboBoxFingerprint.addActionListener(e -> updateFingerprintHint());
+        comboBoxFingerprint.addActionListener(e -> {
+            updateFingerprintHint();
+            updateEffectiveFingerprint();
+        });
         buttonTest = new JButton("Test");
         buttonTest.setToolTipText("Send a request through the configured pipeline and report the resulting JA3 and JA4.");
         buttonTest.addActionListener(e -> runTest());
@@ -132,25 +151,25 @@ public class SettingsTab {
         labelTestResult.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         form.field(labelTestResult);
 
-        form.caption("Custom ClientHello (hex) - overrides the fingerprint above");
+        form.caption("Custom ClientHello (hex) - overrides the profile");
         textAreaHexClientHello = new JTextArea(4, 40);
         textAreaHexClientHello.setLineWrap(true);
         textAreaHexClientHello.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        textAreaHexClientHello.setToolTipText("Optional raw ClientHello as a hex stream. When set, it overrides the profile above.");
+        textAreaHexClientHello.setToolTipText("Optional raw ClientHello as a hex stream. When set, it overrides the profile above but not a captured one.");
         textAreaHexClientHello.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                updateHexCount();
+                onHexChanged();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                updateHexCount();
+                onHexChanged();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                updateHexCount();
+                onHexChanged();
             }
         });
 
@@ -167,9 +186,41 @@ public class SettingsTab {
         hexFooter.add(labelHexCount);
         form.field(hexFooter);
 
-        labelHexFingerprint = smallLabel();
+        labelHexFingerprint = new JLabel(" ");
         labelHexFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         form.field(labelHexFingerprint);
+
+        labelEffective = smallLabel();
+        form.field(labelEffective);
+
+        form.section("Intercept a real browser");
+        checkBoxUseInterceptedFingerprint = new JCheckBox("Use intercepted TLS fingerprint");
+        checkBoxUseInterceptedFingerprint.setToolTipText("Capture the ClientHello of whatever browser connects to the relay and replay it outbound. Wins over everything else.");
+        checkBoxUseInterceptedFingerprint.addActionListener(e -> updateEffectiveFingerprint());
+        form.field(checkBoxUseInterceptedFingerprint);
+
+        form.caption("Relay address (restart required)");
+        textFieldInterceptProxyAddress = new JTextField();
+        textFieldInterceptProxyAddress.setToolTipText("Local address the relay listens on. Point your browser's proxy here so its ClientHello can be captured.");
+        form.field(textFieldInterceptProxyAddress);
+
+        form.caption("Burp proxy address");
+        textFieldBurpProxyAddress = new JTextField();
+        textFieldBurpProxyAddress.setToolTipText("Address of Burp's own proxy listener, which the relay forwards to. The Extensions API cannot list listeners, so this is filled in by hand.");
+        form.field(textFieldBurpProxyAddress);
+
+        labelBurpProxyState = smallLabel();
+        form.field(labelBurpProxyState);
+
+        labelProxyState = smallLabel();
+        form.field(labelProxyState);
+
+        labelCaptureState = smallLabel();
+        form.field(labelCaptureState);
+
+        labelCapturedFingerprint = new JLabel(" ");
+        labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        form.field(labelCapturedFingerprint);
 
         form.section("Server");
         form.caption("Listen address (restart required)");
@@ -239,55 +290,13 @@ public class SettingsTab {
         saveRow.setOpaque(false);
         var buttonSave = new JButton("Save");
         buttonSave.addActionListener(e -> saveAll());
-        saveRow.add(buttonSave);
-        labelSettingsStatus = smallLabel();
-        saveRow.add(labelSettingsStatus);
-        form.field(saveRow);
-
-        return form.build();
-    }
-
-    private JPanel buildAdvancedPanel() {
-        var form = new Form();
-
-        form.section("Intercepted fingerprint");
-        checkBoxUseInterceptedFingerprint = new JCheckBox("Use intercepted TLS fingerprint");
-        checkBoxUseInterceptedFingerprint.setToolTipText("Capture the ClientHello of whatever browser connects to the intercept proxy and replay it outbound.");
-        form.field(checkBoxUseInterceptedFingerprint);
-
-        form.caption("Intercept proxy address (restart required)");
-        textFieldInterceptProxyAddress = new JTextField();
-        textFieldInterceptProxyAddress.setToolTipText("Local address the intercept relay listens on. Point your browser's proxy here so its ClientHello can be captured.");
-        form.field(textFieldInterceptProxyAddress);
-
-        form.caption("Burp proxy address");
-        textFieldBurpProxyAddress = new JTextField();
-        textFieldBurpProxyAddress.setToolTipText("Address of Burp's own proxy listener, which the relay forwards to. The Extensions API cannot list listeners, so this is filled in by hand.");
-        form.field(textFieldBurpProxyAddress);
-
-        labelBurpProxyState = smallLabel();
-        form.field(labelBurpProxyState);
-
-        form.section("Status");
-        labelProxyState = smallLabel();
-        form.field(labelProxyState);
-        labelCaptureState = smallLabel();
-        form.field(labelCaptureState);
-        labelCapturedFingerprint = smallLabel();
-        labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        form.field(labelCapturedFingerprint);
-
-        form.section(" ");
-        var saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        saveRow.setOpaque(false);
-        var buttonSave = new JButton("Save");
-        buttonSave.addActionListener(e -> saveAll());
         var buttonRefresh = new JButton("Refresh");
+        buttonRefresh.setToolTipText("Re-read the relay state and re-test the addresses above.");
         buttonRefresh.addActionListener(e -> refreshStatus());
         saveRow.add(buttonSave);
         saveRow.add(buttonRefresh);
-        labelAdvancedStatus = smallLabel();
-        saveRow.add(labelAdvancedStatus);
+        labelStatus = smallLabel();
+        saveRow.add(labelStatus);
         form.field(saveRow);
 
         return form.build();
@@ -306,7 +315,18 @@ public class SettingsTab {
         updateFingerprintHint();
         loadProxyUrl(settings.getExternalProxyUrl());
         updateProxyFields();
-        updateHexCount();
+        onHexChanged();
+        updateEffectiveFingerprint();
+    }
+
+    private void onHexChanged() {
+        if (labelHexCount == null || labelHexFingerprint == null) {
+            return;
+        }
+        var text = textAreaHexClientHello.getText().trim();
+        labelHexCount.setText(text.isEmpty() ? "empty" : text.length() + " characters");
+        labelHexFingerprint.setText(describeFingerprint(text, false));
+        updateEffectiveFingerprint();
     }
 
     private void populateFingerprints() {
@@ -314,7 +334,7 @@ public class SettingsTab {
         try {
             fingerprints = settings.getFingerprints();
         } catch (Throwable t) {
-            // The native library is missing or failed to load. Keep the tab usable and say
+            // The native library is missing or failed to load. Keep the page usable and say
             // why, instead of letting the whole extension fail to load with a stack trace.
             fingerprints = new String[]{"default"};
             nativeUnavailable = true;
@@ -380,13 +400,37 @@ public class SettingsTab {
         }
     }
 
-    private void updateHexCount() {
-        if (labelHexCount == null || labelHexFingerprint == null) {
+    /**
+     * Mirrors the precedence the Go side applies: a captured ClientHello beats a pasted
+     * one, which beats the profile. Computed from saved settings, since that is what the
+     * next request will actually use.
+     */
+    private void updateEffectiveFingerprint() {
+        if (labelEffective == null) {
             return;
         }
-        var text = textAreaHexClientHello.getText().trim();
-        labelHexCount.setText(text.isEmpty() ? "empty" : text.length() + " characters");
-        labelHexFingerprint.setText(describeFingerprint(text, false));
+
+        var profile = settings.getFingerprint();
+        var hex = settings.getHexClientHello();
+        var intercepted = settings.getUseInterceptedFingerprint();
+
+        String source;
+        if (intercepted && lastCapturedLength > 0) {
+            source = "intercepted ClientHello (" + lastCapturedLength + " hex characters)";
+        } else if (intercepted && !hex.isEmpty()) {
+            source = "custom ClientHello (" + hex.length() + " characters) - nothing captured yet";
+        } else if (!hex.isEmpty()) {
+            source = "custom ClientHello (" + hex.length() + " characters)";
+        } else {
+            source = "profile " + profile;
+        }
+
+        var unsaved = !profile.equals(comboBoxFingerprint.getSelectedItem())
+                || !hex.equals(textAreaHexClientHello.getText().trim())
+                || intercepted != checkBoxUseInterceptedFingerprint.isSelected();
+
+        labelEffective.setText("effective: " + source + (unsaved ? "   (unsaved changes)" : ""));
+        labelEffective.setForeground(unsaved ? WARNING : disabledColor());
     }
 
     /**
@@ -544,14 +588,10 @@ public class SettingsTab {
         settings.setBurpProxyAddress(textFieldBurpProxyAddress.getText().trim());
         settings.setUseInterceptedFingerprint(checkBoxUseInterceptedFingerprint.isSelected());
 
-        showSaved(labelSettingsStatus);
-        showSaved(labelAdvancedStatus);
-        refreshStatus();
-    }
+        labelStatus.setText("Saved " + LocalTime.now().format(CLOCK));
+        labelStatus.setForeground(SUCCESS);
 
-    private void showSaved(JLabel label) {
-        label.setText("Saved " + LocalTime.now().format(CLOCK));
-        label.setForeground(SUCCESS);
+        refreshStatus();
     }
 
     private void refreshStatus() {
@@ -561,8 +601,7 @@ public class SettingsTab {
 
         checkReachable(settings.getBurpProxyAddress(), labelBurpProxyState);
 
-        var scheme = selectedProxyScheme();
-        if (scheme.isEmpty()) {
+        if (selectedProxyScheme().isEmpty()) {
             labelProxyReachability.setText(" ");
         } else {
             checkReachable(textFieldProxyHost.getText().trim() + ":" + spinnerProxyPort.getValue(), labelProxyReachability);
@@ -583,11 +622,13 @@ public class SettingsTab {
             return;
         }
 
+        lastCapturedLength = captured;
+
         if (running) {
-            labelProxyState.setText("listening on " + settings.getInterceptProxyAddress());
+            labelProxyState.setText("relay listening on " + settings.getInterceptProxyAddress());
             labelProxyState.setForeground(SUCCESS);
         } else {
-            labelProxyState.setText("not listening");
+            labelProxyState.setText("relay not listening - tick the box above to start it");
             labelProxyState.setForeground(disabledColor());
         }
 
@@ -595,9 +636,11 @@ public class SettingsTab {
             labelCaptureState.setText("captured ClientHello: " + captured + " hex characters");
             labelCapturedFingerprint.setText(describeFingerprint(capturedHello, true));
         } else {
-            labelCaptureState.setText("captured ClientHello: none yet");
+            labelCaptureState.setText("captured ClientHello: none yet - browse through the relay once");
             labelCapturedFingerprint.setText(" ");
         }
+
+        updateEffectiveFingerprint();
     }
 
     private void checkReachable(String address, JLabel label) {
