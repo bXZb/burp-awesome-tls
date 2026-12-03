@@ -30,7 +30,7 @@ import java.time.Duration;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,14 +46,24 @@ public class SettingsTab {
     private static final Color DANGER = new Color(0xC62828);
 
     private static final String PROXY_NONE = "None";
+    private static final String PROFILE_DEFAULT = "default";
+    private static final int SIDEBAR_WIDTH = 200;
 
     private final Settings settings;
-    private final Map<String, String> latestByFamily = new HashMap<>();
+
+    /** Family name to its versions, newest first. Built once from the native profile list. */
+    private final Map<String, List<String>> versionsByFamily = new LinkedHashMap<>();
+
     private JComponent root;
 
-    private JLabel labelPath;
+    private JLabel labelRelayValue;
+    private JLabel labelCapturedValue;
+    private JLabel labelEffectiveValue;
+    private JButton buttonCopyCaptured;
+    private JLabel labelStatus;
 
-    private JComboBox<String> comboBoxFingerprint;
+    private JComboBox<String> comboBoxProfileFamily;
+    private JComboBox<String> comboBoxProfileVersion;
     private JLabel labelFingerprintWarning;
     private JLabel labelFingerprintHint;
     private JButton buttonTest;
@@ -61,14 +71,11 @@ public class SettingsTab {
     private JTextArea textAreaHexClientHello;
     private JLabel labelHexCount;
     private JLabel labelHexFingerprint;
-    private JLabel labelEffective;
 
     private JCheckBox checkBoxUseInterceptedFingerprint;
     private JTextField textFieldInterceptProxyAddress;
     private JTextField textFieldBurpProxyAddress;
     private JLabel labelBurpProxyState;
-    private JLabel labelProxyState;
-    private JLabel labelCaptureState;
     private JLabel labelCapturedFingerprint;
 
     private JTextField textFieldSpoofProxyAddress;
@@ -85,19 +92,12 @@ public class SettingsTab {
     private JTextField textFieldProxyUsername;
     private JPasswordField textFieldProxyPassword;
 
-    private JLabel labelStatus;
-
     private int lastCapturedLength;
     private boolean nativeUnavailable;
 
     public SettingsTab(Settings settings) {
         this.settings = settings;
-
-        var panel = buildPanel();
-        var scroll = new JScrollPane(panel);
-        scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-        this.root = scroll;
+        this.root = buildRoot();
 
         load();
         refreshStatus();
@@ -107,39 +107,107 @@ public class SettingsTab {
         return root;
     }
 
-    private JPanel buildPanel() {
+    private JComponent buildRoot() {
+        var panel = new JPanel(new BorderLayout(0, 0));
+        panel.setBorder(new EmptyBorder(12, 12, 12, 12));
+
+        var scroll = new JScrollPane(buildContent());
+        scroll.setBorder(null);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+
+        panel.add(buildSidebar(), BorderLayout.WEST);
+        panel.add(scroll, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel buildSidebar() {
+        var sidebar = new JPanel();
+        sidebar.setLayout(new BoxLayout(sidebar, BoxLayout.Y_AXIS));
+        sidebar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 0, 1, Color.LIGHT_GRAY),
+                new EmptyBorder(0, 0, 0, 14)));
+        sidebar.setPreferredSize(new Dimension(SIDEBAR_WIDTH, 240));
+
+        stack(sidebar, heading("Status"), 6);
+        labelRelayValue = sidebarValue(" ");
+        stack(sidebar, sidebarRow("Relay", labelRelayValue), 6);
+        labelCapturedValue = sidebarValue(" ");
+        stack(sidebar, sidebarRow("Captured", labelCapturedValue), 6);
+        labelEffectiveValue = sidebarValue(" ");
+        stack(sidebar, sidebarRow("Effective", labelEffectiveValue), 10);
+
+        buttonCopyCaptured = new JButton("Copy captured hex");
+        buttonCopyCaptured.setToolTipText("Copy the captured ClientHello to the clipboard, ready to paste into the custom ClientHello field.");
+        buttonCopyCaptured.addActionListener(e -> copyCapturedHello());
+        stack(sidebar, buttonCopyCaptured, 16);
+
+        stack(sidebar, heading("Traffic path"), 6);
+        for (var hop : new String[]{"Browser", "-> 8886 relay", "-> 8080 Burp", "-> 8887 spoof", "Target"}) {
+            var label = new JLabel(hop);
+            label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
+            label.setForeground(hop.startsWith("->") ? disabledColor() : label.getForeground());
+            stack(sidebar, label, 0);
+        }
+
+        sidebar.add(Box.createVerticalGlue());
+
+        var buttonSave = new JButton("Save");
+        buttonSave.addActionListener(e -> saveAll());
+        var buttonRefresh = new JButton("Refresh");
+        buttonRefresh.setToolTipText("Re-read the relay state and re-test the addresses.");
+        buttonRefresh.addActionListener(e -> refreshStatus());
+
+        stack(sidebar, buttonSave, 6);
+        stack(sidebar, buttonRefresh, 8);
+
+        labelStatus = smallLabel();
+        stack(sidebar, labelStatus, 0);
+
+        return sidebar;
+    }
+
+    private JPanel buildContent() {
         var form = new Form();
-
-        // The path is the first thing to read: it answers most "why is nothing
-        // happening" questions, and everything below only makes sense in its context.
-        form.section("Traffic path");
-        labelPath = new JLabel("Browser  >  8886 relay  >  8080 Burp  >  8887 spoof  >  Target");
-        labelPath.setFont(labelPath.getFont().deriveFont(Font.BOLD, 12f));
-        form.field(labelPath);
-
-        // Two plain labels rather than one HTML JLabel: label HTML depends on the look and
-        // feel routing through BasicHTML, which a custom theme is free not to do, and the
-        // tags then show up verbatim.
-        form.caption("Point the browser's proxy at the relay so its ClientHello can be captured.");
-        form.field(captionLabel("Burp forwards every request to the spoof server, which is where the TLS handshake actually happens."));
 
         form.section("Fingerprint");
         form.caption("Profile");
-        comboBoxFingerprint = new JComboBox<>();
-        comboBoxFingerprint.setToolTipText("TLS fingerprint to impersonate. Ignored when a custom ClientHello is set below.");
-        comboBoxFingerprint.addActionListener(e -> {
+        comboBoxProfileFamily = new JComboBox<>();
+        comboBoxProfileFamily.setToolTipText("Browser family. default uses the library's generic profile.");
+        comboBoxProfileFamily.addActionListener(e -> onFamilyChanged());
+
+        comboBoxProfileVersion = new JComboBox<>();
+        comboBoxProfileVersion.setToolTipText("Version to impersonate, newest first.");
+        comboBoxProfileVersion.addActionListener(e -> {
             updateFingerprintHint();
             updateEffectiveFingerprint();
         });
+        comboBoxProfileVersion.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                          boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                // index is -1 for the closed combo, 0 for the first entry of the popup.
+                if (index == 0 && value != null) {
+                    setText(value + " (newest)");
+                }
+                return this;
+            }
+        });
+
         buttonTest = new JButton("Test");
         buttonTest.setToolTipText("Send a request through the pipeline as currently configured in this form, saved or not, and report the JA3 and JA4.");
         buttonTest.addActionListener(e -> runTest());
 
-        var fingerprintRow = new JPanel(new BorderLayout(6, 0));
-        fingerprintRow.setOpaque(false);
-        fingerprintRow.add(comboBoxFingerprint, BorderLayout.CENTER);
-        fingerprintRow.add(buttonTest, BorderLayout.EAST);
-        form.field(fingerprintRow);
+        var profileRow = new JPanel(new BorderLayout(6, 0));
+        profileRow.setOpaque(false);
+        var profileSelectors = new JPanel(new BorderLayout(6, 0));
+        profileSelectors.setOpaque(false);
+        comboBoxProfileFamily.setPreferredSize(new Dimension(112, comboBoxProfileFamily.getPreferredSize().height));
+        profileSelectors.add(comboBoxProfileFamily, BorderLayout.WEST);
+        profileSelectors.add(comboBoxProfileVersion, BorderLayout.CENTER);
+        profileRow.add(profileSelectors, BorderLayout.CENTER);
+        profileRow.add(buttonTest, BorderLayout.EAST);
+        form.field(profileRow);
 
         labelFingerprintWarning = smallLabel();
         form.field(labelFingerprintWarning);
@@ -155,7 +223,7 @@ public class SettingsTab {
         textAreaHexClientHello = new JTextArea(4, 40);
         textAreaHexClientHello.setLineWrap(true);
         textAreaHexClientHello.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        textAreaHexClientHello.setToolTipText("Optional raw ClientHello as a hex stream. When set, it overrides the profile above but not a captured one.");
+        textAreaHexClientHello.setToolTipText("Optional raw ClientHello as a hex stream. Overrides the profile above, but not a captured one.");
         textAreaHexClientHello.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -190,9 +258,6 @@ public class SettingsTab {
         labelHexFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         form.field(labelHexFingerprint);
 
-        labelEffective = smallLabel();
-        form.field(labelEffective);
-
         form.section("Intercept a real browser");
         checkBoxUseInterceptedFingerprint = new JCheckBox("Use intercepted TLS fingerprint");
         checkBoxUseInterceptedFingerprint.setToolTipText("Capture the ClientHello of whatever browser connects to the relay and replay it outbound. Wins over everything else.");
@@ -212,26 +277,11 @@ public class SettingsTab {
         labelBurpProxyState = smallLabel();
         form.field(labelBurpProxyState);
 
-        labelProxyState = smallLabel();
-        form.field(labelProxyState);
-
-        labelCaptureState = smallLabel();
-        form.field(labelCaptureState);
-
         labelCapturedFingerprint = new JLabel(" ");
         labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         form.field(labelCapturedFingerprint);
 
-        var buttonCopyCaptured = new JButton("Copy captured hex");
-        buttonCopyCaptured.setToolTipText("Copy the captured ClientHello to the clipboard, ready to paste into the field above.");
-        buttonCopyCaptured.addActionListener(e -> copyCapturedHello());
-
-        var copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        copyRow.setOpaque(false);
-        copyRow.add(buttonCopyCaptured);
-        form.field(copyRow);
-
-        form.section("Server");
+        form.section("Server and outbound");
         form.caption("Listen address (restart required)");
         textFieldSpoofProxyAddress = new JTextField();
         textFieldSpoofProxyAddress.setToolTipText("Local address the spoof proxy server listens on. Changing it requires reloading the extension.");
@@ -244,7 +294,6 @@ public class SettingsTab {
         disableGrouping(spinnerHttpTimeout);
         form.field(spinnerHttpTimeout);
 
-        form.section("Outbound");
         form.caption("Protocol");
         comboBoxProxyScheme = new JComboBox<>(new String[]{
                 PROXY_NONE, "HTTP", "HTTPS", "SOCKS5", "SOCKS5h"
@@ -296,20 +345,6 @@ public class SettingsTab {
         addStacked(panelEndpoint, panelAuthFields, 0);
         form.field(panelEndpoint);
 
-        form.section(" ");
-        var saveRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        saveRow.setOpaque(false);
-        var buttonSave = new JButton("Save");
-        buttonSave.addActionListener(e -> saveAll());
-        var buttonRefresh = new JButton("Refresh");
-        buttonRefresh.setToolTipText("Re-read the relay state and re-test the addresses above.");
-        buttonRefresh.addActionListener(e -> refreshStatus());
-        saveRow.add(buttonSave);
-        saveRow.add(buttonRefresh);
-        labelStatus = smallLabel();
-        saveRow.add(labelStatus);
-        form.field(saveRow);
-
         return form.build();
     }
 
@@ -321,13 +356,120 @@ public class SettingsTab {
         textFieldBurpProxyAddress.setText(settings.getBurpProxyAddress());
         checkBoxUseInterceptedFingerprint.setSelected(settings.getUseInterceptedFingerprint());
 
-        populateFingerprints();
-        selectFingerprint(settings.getFingerprint());
+        populateProfiles();
+        selectProfile(settings.getFingerprint());
         updateFingerprintHint();
         loadProxyUrl(settings.getExternalProxyUrl());
         updateProxyFields();
         onHexChanged();
         updateEffectiveFingerprint();
+    }
+
+    private void populateProfiles() {
+        String[] profiles;
+        try {
+            profiles = settings.getFingerprints();
+        } catch (Throwable t) {
+            // The native library is missing or failed to load. Keep the page usable and say
+            // why, instead of letting the whole extension fail to load with a stack trace.
+            profiles = new String[]{PROFILE_DEFAULT};
+            nativeUnavailable = true;
+            labelFingerprintWarning.setText("Native library unavailable: " + t);
+            labelFingerprintWarning.setForeground(DANGER);
+        }
+
+        versionsByFamily.clear();
+        var hasDefault = false;
+        for (var profile : profiles) {
+            var family = familyOf(profile);
+            var suffix = suffixOf(profile);
+            if (family.isEmpty()) {
+                continue;
+            }
+            if (suffix.isEmpty()) {
+                hasDefault = hasDefault || PROFILE_DEFAULT.equals(family);
+                continue;
+            }
+            versionsByFamily.computeIfAbsent(family, key -> new ArrayList<>()).add(suffix);
+        }
+
+        for (var versions : versionsByFamily.values()) {
+            versions.sort((left, right) -> compareVersions(versionOf(right), versionOf(left)));
+        }
+
+        var families = new ArrayList<String>();
+        if (hasDefault) {
+            families.add(PROFILE_DEFAULT);
+        }
+        families.addAll(versionsByFamily.keySet());
+
+        comboBoxProfileFamily.setModel(new DefaultComboBoxModel<>(families.toArray(new String[0])));
+    }
+
+    private void onFamilyChanged() {
+        var family = (String) comboBoxProfileFamily.getSelectedItem();
+        var versions = versionsByFamily.get(family);
+
+        if (versions == null) {
+            comboBoxProfileVersion.setModel(new DefaultComboBoxModel<>(new String[0]));
+            comboBoxProfileVersion.setEnabled(false);
+        } else {
+            comboBoxProfileVersion.setModel(new DefaultComboBoxModel<>(versions.toArray(new String[0])));
+            comboBoxProfileVersion.setSelectedIndex(0);
+            comboBoxProfileVersion.setEnabled(true);
+        }
+
+        updateFingerprintHint();
+        updateEffectiveFingerprint();
+    }
+
+    private void selectProfile(String saved) {
+        var family = familyOf(saved);
+        var suffix = suffixOf(saved);
+
+        if (suffix.isEmpty() || !versionsByFamily.containsKey(family)) {
+            comboBoxProfileFamily.setSelectedItem(PROFILE_DEFAULT);
+            if (!PROFILE_DEFAULT.equals(saved) && !nativeUnavailable) {
+                // Profiles get renamed between releases. Keeping the stale name means every
+                // request fails later with an opaque error from the native side.
+                labelFingerprintWarning.setText("Saved profile \"" + saved + "\" is no longer available, using default.");
+                labelFingerprintWarning.setForeground(WARNING);
+            }
+            return;
+        }
+
+        comboBoxProfileFamily.setSelectedItem(family);
+        comboBoxProfileVersion.setSelectedItem(suffix);
+    }
+
+    private String selectedProfile() {
+        var family = (String) comboBoxProfileFamily.getSelectedItem();
+        if (family == null || PROFILE_DEFAULT.equals(family)) {
+            return PROFILE_DEFAULT;
+        }
+        var version = (String) comboBoxProfileVersion.getSelectedItem();
+        return version == null ? family : family + "_" + version;
+    }
+
+    private void updateFingerprintHint() {
+        if (labelFingerprintHint == null) {
+            return;
+        }
+
+        var versions = versionsByFamily.get(familyOf(selectedProfile()));
+        if (versions == null || versions.isEmpty()) {
+            labelFingerprintHint.setText(" ");
+            return;
+        }
+
+        var selected = suffixOf(selectedProfile());
+        if (versions.get(0).equals(selected)) {
+            labelFingerprintHint.setText("newest of its family");
+            labelFingerprintHint.setForeground(SUCCESS);
+        } else {
+            labelFingerprintHint.setText("older than " + familyOf(selectedProfile()) + "_" + versions.get(0));
+            labelFingerprintHint.setForeground(WARNING);
+        }
     }
 
     private void onHexChanged() {
@@ -340,84 +482,13 @@ public class SettingsTab {
         updateEffectiveFingerprint();
     }
 
-    private void populateFingerprints() {
-        String[] fingerprints;
-        try {
-            fingerprints = settings.getFingerprints();
-        } catch (Throwable t) {
-            // The native library is missing or failed to load. Keep the page usable and say
-            // why, instead of letting the whole extension fail to load with a stack trace.
-            fingerprints = new String[]{"default"};
-            nativeUnavailable = true;
-            labelFingerprintWarning.setText("Native library unavailable: " + t);
-            labelFingerprintWarning.setForeground(DANGER);
-        }
-        computeLatestProfiles(fingerprints);
-        comboBoxFingerprint.setModel(new DefaultComboBoxModel<>(fingerprints));
-    }
-
-    private void selectFingerprint(String saved) {
-        var model = comboBoxFingerprint.getModel();
-        for (int i = 0; i < model.getSize(); i++) {
-            if (model.getElementAt(i).equals(saved)) {
-                comboBoxFingerprint.setSelectedIndex(i);
-                return;
-            }
-        }
-
-        // Profiles get renamed between releases (chrome_120 -> chrome_133). Keeping the
-        // stale value silently means every request fails later with an opaque error.
-        comboBoxFingerprint.setSelectedItem("default");
-        if (nativeUnavailable) {
-            return;
-        }
-        labelFingerprintWarning.setText("Saved profile \"" + saved + "\" is no longer available, using default.");
-        labelFingerprintWarning.setForeground(WARNING);
-    }
-
-    private void computeLatestProfiles(String[] profiles) {
-        latestByFamily.clear();
-        for (var profile : profiles) {
-            var version = versionOf(profile);
-            if (version.isEmpty()) {
-                continue;
-            }
-            var family = familyOf(profile);
-            var current = latestByFamily.get(family);
-            if (current == null || compareVersions(version, versionOf(current)) > 0) {
-                latestByFamily.put(family, profile);
-            }
-        }
-    }
-
-    private void updateFingerprintHint() {
-        if (labelFingerprintHint == null) {
-            return;
-        }
-
-        var selected = (String) comboBoxFingerprint.getSelectedItem();
-        var latest = latestByFamily.get(familyOf(selected));
-        if (latest == null) {
-            labelFingerprintHint.setText(" ");
-            return;
-        }
-
-        if (latest.equals(selected)) {
-            labelFingerprintHint.setText("newest of its family");
-            labelFingerprintHint.setForeground(SUCCESS);
-        } else {
-            labelFingerprintHint.setText("older than " + latest);
-            labelFingerprintHint.setForeground(WARNING);
-        }
-    }
-
     /**
      * Mirrors the precedence the Go side applies: a captured ClientHello beats a pasted
      * one, which beats the profile. Computed from saved settings, since that is what the
      * next request will actually use.
      */
     private void updateEffectiveFingerprint() {
-        if (labelEffective == null) {
+        if (labelEffectiveValue == null) {
             return;
         }
 
@@ -427,21 +498,27 @@ public class SettingsTab {
 
         String source;
         if (intercepted && lastCapturedLength > 0) {
-            source = "intercepted ClientHello (" + lastCapturedLength + " hex characters)";
+            source = "intercepted";
         } else if (intercepted && !hex.isEmpty()) {
-            source = "custom ClientHello (" + hex.length() + " characters) - nothing captured yet";
+            source = "custom hex";
         } else if (!hex.isEmpty()) {
-            source = "custom ClientHello (" + hex.length() + " characters)";
+            source = "custom hex";
         } else {
-            source = "profile " + profile;
+            source = "profile";
         }
 
-        var unsaved = !profile.equals(comboBoxFingerprint.getSelectedItem())
+        labelEffectiveValue.setText(source);
+
+        var unsaved = !profile.equals(selectedProfile())
                 || !hex.equals(textAreaHexClientHello.getText().trim())
                 || intercepted != checkBoxUseInterceptedFingerprint.isSelected();
-
-        labelEffective.setText("effective: " + source + (unsaved ? "   (unsaved changes)" : ""));
-        labelEffective.setForeground(unsaved ? WARNING : disabledColor());
+        if (unsaved) {
+            labelEffectiveValue.setForeground(WARNING);
+            labelEffectiveValue.setToolTipText("The form has unsaved changes; the next request still uses the saved settings.");
+        } else {
+            labelEffectiveValue.setForeground(UIManager.getColor("Label.foreground"));
+            labelEffectiveValue.setToolTipText(null);
+        }
     }
 
     /**
@@ -588,10 +665,8 @@ public class SettingsTab {
     }
 
     private void saveAll() {
-        var fingerprint = (String) comboBoxFingerprint.getSelectedItem();
-
         settings.setSpoofProxyAddress(textFieldSpoofProxyAddress.getText().trim());
-        settings.setFingerprint(fingerprint == null ? "default" : fingerprint);
+        settings.setFingerprint(selectedProfile());
         settings.setHexClientHello(textAreaHexClientHello.getText().trim());
         settings.setExternalProxyUrl(composeProxyUrl());
         settings.setHttpTimeout((int) spinnerHttpTimeout.getValue());
@@ -606,7 +681,7 @@ public class SettingsTab {
     }
 
     private void refreshStatus() {
-        if (labelProxyState == null) {
+        if (labelRelayValue == null) {
             return;
         }
 
@@ -626,9 +701,10 @@ public class SettingsTab {
             captured = ServerLibrary.INSTANCE.GetInterceptedClientHelloLength();
             capturedHello = ServerLibrary.INSTANCE.GetInterceptedClientHello();
         } catch (Throwable t) {
-            labelProxyState.setText("Native library unavailable: " + t);
-            labelProxyState.setForeground(DANGER);
-            labelCaptureState.setText(" ");
+            labelRelayValue.setText("native library unavailable");
+            labelRelayValue.setForeground(DANGER);
+            labelCapturedValue.setText(" ");
+            labelEffectiveValue.setText(" ");
             labelCapturedFingerprint.setText(" ");
             return;
         }
@@ -636,18 +712,20 @@ public class SettingsTab {
         lastCapturedLength = captured;
 
         if (running) {
-            labelProxyState.setText("relay listening on " + settings.getInterceptProxyAddress());
-            labelProxyState.setForeground(SUCCESS);
+            labelRelayValue.setText("listening on " + settings.getInterceptProxyAddress());
+            labelRelayValue.setForeground(SUCCESS);
         } else {
-            labelProxyState.setText("relay not listening - tick the box above to start it");
-            labelProxyState.setForeground(disabledColor());
+            labelRelayValue.setText("not listening");
+            labelRelayValue.setForeground(disabledColor());
         }
 
         if (captured > 0) {
-            labelCaptureState.setText("captured ClientHello: " + captured + " hex characters");
+            labelCapturedValue.setText(captured + " hex");
+            labelCapturedValue.setForeground(UIManager.getColor("Label.foreground"));
             labelCapturedFingerprint.setText(describeFingerprint(capturedHello, true));
         } else {
-            labelCaptureState.setText("captured ClientHello: none yet - browse through the relay once");
+            labelCapturedValue.setText("none yet");
+            labelCapturedValue.setForeground(disabledColor());
             labelCapturedFingerprint.setText(" ");
         }
 
@@ -658,18 +736,18 @@ public class SettingsTab {
         try {
             var hex = ServerLibrary.INSTANCE.GetInterceptedClientHello();
             if (hex == null || hex.isEmpty()) {
-                labelCaptureState.setText("nothing captured yet - browse through the relay once");
-                labelCaptureState.setForeground(WARNING);
+                labelStatus.setText("nothing captured yet");
+                labelStatus.setForeground(WARNING);
                 return;
             }
 
             Toolkit.getDefaultToolkit().getSystemClipboard()
                     .setContents(new StringSelection(hex), null);
-            labelCaptureState.setText("copied " + hex.length() + " hex characters to the clipboard");
-            labelCaptureState.setForeground(SUCCESS);
+            labelStatus.setText("copied " + hex.length() + " hex");
+            labelStatus.setForeground(SUCCESS);
         } catch (Throwable t) {
-            labelCaptureState.setText("copy failed: " + t);
-            labelCaptureState.setForeground(DANGER);
+            labelStatus.setText("copy failed");
+            labelStatus.setForeground(DANGER);
         }
     }
 
@@ -797,10 +875,8 @@ public class SettingsTab {
      * settings, so Test exercises the profile you just picked instead of the last saved one.
      */
     private TransportConfig currentTransportConfig(URL requestURL, String[] headerOrder) {
-        var fingerprint = (String) comboBoxFingerprint.getSelectedItem();
-
         var config = new TransportConfig();
-        config.Fingerprint = fingerprint == null ? "default" : fingerprint;
+        config.Fingerprint = selectedProfile();
         config.HexClientHello = textAreaHexClientHello.getText().trim();
         config.HttpTimeout = (int) spinnerHttpTimeout.getValue();
         config.UseInterceptedFingerprint = checkBoxUseInterceptedFingerprint.isSelected();
@@ -840,6 +916,15 @@ public class SettingsTab {
             family.append(part);
         }
         return family.toString();
+    }
+
+    /** The part of a profile name after the family, e.g. "152" or "16_0". */
+    private static String suffixOf(String profile) {
+        var family = familyOf(profile);
+        if (family.isEmpty() || profile == null || profile.length() <= family.length()) {
+            return "";
+        }
+        return profile.substring(family.length() + 1);
     }
 
     private static List<Integer> versionOf(String profile) {
@@ -913,6 +998,12 @@ public class SettingsTab {
         return color == null ? Color.GRAY : color;
     }
 
+    private static JLabel heading(String text) {
+        var label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 12f));
+        return label;
+    }
+
     private static JLabel captionLabel(String text) {
         var label = new JLabel(text);
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
@@ -924,6 +1015,30 @@ public class SettingsTab {
         var label = new JLabel(" ");
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
         return label;
+    }
+
+    private static JLabel sidebarValue(String text) {
+        var label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.PLAIN, 12f));
+        return label;
+    }
+
+    private static JPanel sidebarRow(String caption, JLabel value) {
+        var panel = new JPanel(new BorderLayout(0, 1));
+        panel.setOpaque(false);
+        panel.add(captionLabel(caption), BorderLayout.NORTH);
+        panel.add(value, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private static void stack(JPanel panel, JComponent component, int gap) {
+        component.setAlignmentX(Component.LEFT_ALIGNMENT);
+        var preferred = component.getPreferredSize();
+        component.setMaximumSize(new Dimension(Integer.MAX_VALUE, preferred.height));
+        panel.add(component);
+        if (gap > 0) {
+            panel.add(Box.createVerticalStrut(gap));
+        }
     }
 
     // Number editors right-align their text field, which looks wrong in a form where
@@ -962,7 +1077,7 @@ public class SettingsTab {
         private int row;
 
         Form() {
-            panel.setBorder(new EmptyBorder(12, 12, 12, 12));
+            panel.setBorder(new EmptyBorder(0, 14, 0, 0));
         }
 
         Form section(String title) {
