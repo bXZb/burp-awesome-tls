@@ -48,10 +48,6 @@ copy_windows_amd64() {
   copy "server-windows-amd64.dll" "win32-x86-64"
 }
 
-copy_windows_arm64() {
-  copy "server-windows-arm64.dll" "win32-aarch64"
-}
-
 # build separate jar files per platform
 cleanup
 copy_macos_arm64
@@ -69,15 +65,10 @@ cleanup
 copy_windows_amd64
 buildJar "windows-amd64"
 
-cleanup
-copy_windows_arm64
-buildJar "windows-arm64"
-
 # build single cross-platform fat jar
 cleanup
 copy_macos_arm64
 copy_linux_amd64
 copy_linux_arm64
 copy_windows_amd64
-copy_windows_arm64
 buildJar "fat"

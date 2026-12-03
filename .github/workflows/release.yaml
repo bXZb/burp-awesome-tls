@@ -26,7 +26,7 @@ jobs:
           dest: build
           pkg: cmd
           prefix: server
-          targets: windows/amd64,windows/arm64,linux/amd64,linux/arm64,darwin/arm64
+          targets: windows/amd64,linux/amd64,linux/arm64,darwin/arm64
           # Prints the build commands as compilation progresses (default false)
           x: true
           ldflags: -w
@@ -66,11 +66,6 @@ jobs:
           - runner: windows-latest
             jar: windows-amd64
             distribution: temurin
-          # Temurin publishes no Windows arm64 build of JDK 25, so setup-java fails
-          # before the jar is ever loaded. Zulu ships one.
-          - runner: windows-11-arm
-            jar: windows-arm64
-            distribution: zulu
           - runner: macos-latest
             jar: macos-arm64
             distribution: temurin
