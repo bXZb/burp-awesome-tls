@@ -3,10 +3,12 @@ package burp;
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.http.HttpService;
-import burp.api.montoya.proxy.http.InterceptedRequest;
-import burp.api.montoya.proxy.http.ProxyRequestHandler;
-import burp.api.montoya.proxy.http.ProxyRequestReceivedAction;
-import burp.api.montoya.proxy.http.ProxyRequestToBeSentAction;
+import burp.api.montoya.http.handler.HttpHandler;
+import burp.api.montoya.http.handler.HttpRequestToBeSent;
+import burp.api.montoya.http.handler.HttpResponseReceived;
+import burp.api.montoya.http.handler.RequestToBeSentAction;
+import burp.api.montoya.http.handler.ResponseReceivedAction;
+import burp.api.montoya.http.message.requests.HttpRequest;
 import com.google.gson.Gson;
 
 import java.net.URI;
@@ -35,15 +37,19 @@ public class Extension implements BurpExtension {
             }
         });
         api.userInterface().registerSuiteTab("Awesome TLS", new SettingsTab(settings).getUI());
-        api.proxy().registerRequestHandler(new ProxyRequestHandler() {
+
+        // An HttpHandler covers every tool, not just the Proxy. Registering the proxy
+        // handler instead left Repeater, Intruder and the Scanner talking to the target
+        // with Burp's own TLS stack, so their requests carried the JDK fingerprint.
+        api.http().registerHttpHandler(new HttpHandler() {
             @Override
-            public ProxyRequestToBeSentAction handleRequestToBeSent(InterceptedRequest interceptedRequest) {
-                return processHttpRequest(interceptedRequest);
+            public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent request) {
+                return processHttpRequest(request);
             }
 
             @Override
-            public ProxyRequestReceivedAction handleRequestReceived(InterceptedRequest interceptedRequest) {
-                return ProxyRequestReceivedAction.continueWith(interceptedRequest);
+            public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived response) {
+                return ResponseReceivedAction.continueWith(response);
             }
         });
 
@@ -62,12 +68,21 @@ public class Extension implements BurpExtension {
         }).start();
     }
 
-    private ProxyRequestToBeSentAction processHttpRequest(InterceptedRequest request) {
+    private RequestToBeSentAction processHttpRequest(HttpRequest request) {
         try {
             var requestURL = new URI(request.url()).toURL();
 
             if (requestURL.getHost().equals("awesome-tls-error")) {
                 throw new Error(new String(request.body().getBytes(), StandardCharsets.UTF_8));
+            }
+
+            // Requests that already point at the spoof server must be left alone. The
+            // Scanner replays proxy history entries that this extension produced, and a
+            // second pass would stack another configuration header on top.
+            var spoofURL = new URI("https://" + settings.getSpoofProxyAddress()).toURL();
+            if (Objects.equals(requestURL.getHost(), spoofURL.getHost())
+                    && requestURL.getPort() == spoofURL.getPort()) {
+                return RequestToBeSentAction.continueWith(request);
             }
 
             var headerOrder = new String[request.headers().size()];
@@ -76,14 +91,18 @@ public class Extension implements BurpExtension {
             }
 
             var goConfigJSON = gson.toJson(buildTransportConfig(settings, requestURL, headerOrder));
-            var url = new URI("https://" + settings.getSpoofProxyAddress()).toURL();
-            var httpService = HttpService.httpService(url.getHost(), url.getPort(), Objects.equals(url.getProtocol(), "https"));
+            var httpService = HttpService.httpService(
+                    spoofURL.getHost(),
+                    spoofURL.getPort(),
+                    Objects.equals(spoofURL.getProtocol(), "https"));
             var nextRequest = request.withService(httpService).withAddedHeader(HEADER_KEY, goConfigJSON);
 
-            return ProxyRequestToBeSentAction.continueWith(nextRequest);
+            return RequestToBeSentAction.continueWith(nextRequest);
+        } catch (Error e) {
+            throw e;
         } catch (Exception e) {
             api.logging().logToError("Http request error: " + e);
-            return null;
+            return RequestToBeSentAction.continueWith(request);
         }
     }
 
