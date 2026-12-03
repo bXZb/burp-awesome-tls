@@ -13,5 +13,9 @@ public interface ServerLibrary extends Library {
 
     String GetFingerprints();
 
+    int IsInterceptProxyRunning();
+
+    int GetInterceptedClientHelloLength();
+
     void SmokeTest();
 }

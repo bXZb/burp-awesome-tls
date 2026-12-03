@@ -184,6 +184,20 @@ func StopProxy() (err error) {
 	return proxy.Stop()
 }
 
+// IsInterceptProxyRunning reports whether the intercept relay is currently listening.
+func IsInterceptProxyRunning() bool {
+	return proxy != nil && isProxyOn
+}
+
+// InterceptedClientHelloLength returns the size of the last captured ClientHello in
+// hex characters, or zero when nothing has been captured yet.
+func InterceptedClientHelloLength() int {
+	if proxy == nil {
+		return 0
+	}
+	return len(proxy.getTLSFingerprint())
+}
+
 func StopServer() error {
 	return s.Shutdown(context.Background())
 }

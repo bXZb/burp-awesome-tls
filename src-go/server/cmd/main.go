@@ -46,3 +46,16 @@ func SmokeTest() {
 func GetFingerprints() *C.char {
 	return C.CString(strings.Join(server.GetFingerprints(), "\n"))
 }
+
+//export IsInterceptProxyRunning
+func IsInterceptProxyRunning() C.int {
+	if server.IsInterceptProxyRunning() {
+		return 1
+	}
+	return 0
+}
+
+//export GetInterceptedClientHelloLength
+func GetInterceptedClientHelloLength() C.int {
+	return C.int(server.InterceptedClientHelloLength())
+}
