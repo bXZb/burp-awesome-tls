@@ -36,16 +36,8 @@ copy_macos_arm64() {
   copy "server-darwin-arm64.dylib" "darwin-aarch64" "lib"
 }
 
-copy_linux_386() {
-  copy "server-linux-386.so" "linux-x86"
-}
-
 copy_linux_amd64() {
   copy "server-linux-amd64.so" "linux-x86-64"
-}
-
-copy_linux_arm() {
-  copy "server-linux-arm-5.so" "linux-arm"
 }
 
 copy_linux_arm64() {
@@ -54,10 +46,6 @@ copy_linux_arm64() {
 
 copy_windows_amd64() {
   copy "server-windows-amd64.dll" "win32-x86-64"
-}
-
-copy_windows_386() {
-  copy "server-windows-386.dll" "win32-x86"
 }
 
 copy_windows_arm64() {
@@ -70,16 +58,8 @@ copy_macos_arm64
 buildJar "macos-arm64"
 
 cleanup
-copy_linux_386
-buildJar "linux-i386"
-
-cleanup
 copy_linux_amd64
 buildJar "linux-amd64"
-
-cleanup
-copy_linux_arm
-buildJar "linux-arm"
 
 cleanup
 copy_linux_arm64
@@ -93,18 +73,11 @@ cleanup
 copy_windows_arm64
 buildJar "windows-arm64"
 
-cleanup
-copy_windows_386
-buildJar "windows-i386"
-
 # build single cross-platform fat jar
 cleanup
 copy_macos_arm64
-copy_linux_386
 copy_linux_amd64
-copy_linux_arm
 copy_linux_arm64
 copy_windows_amd64
 copy_windows_arm64
-copy_windows_386
 buildJar "fat"

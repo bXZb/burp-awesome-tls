@@ -21,7 +21,7 @@ jobs:
           dest: build
           pkg: cmd
           prefix: server
-          targets: windows/386,windows/amd64,windows/arm64,linux/386,linux/amd64,linux/arm,linux/arm64,darwin/arm64
+          targets: windows/amd64,windows/arm64,linux/amd64,linux/arm64,darwin/arm64
           # Prints the build commands as compilation progresses (default false)
           x: true
           ldflags: -w
@@ -50,7 +50,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      # The 32-bit and linux/arm builds have no hosted runner to load them on.
       matrix:
         include:
           - runner: ubuntu-latest
