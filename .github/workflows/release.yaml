@@ -59,14 +59,21 @@ jobs:
         include:
           - runner: ubuntu-latest
             jar: linux-amd64
+            distribution: temurin
           - runner: ubuntu-24.04-arm
             jar: linux-arm64
+            distribution: temurin
           - runner: windows-latest
             jar: windows-amd64
+            distribution: temurin
+          # Temurin publishes no Windows arm64 build of JDK 25, so setup-java fails
+          # before the jar is ever loaded. Zulu ships one.
           - runner: windows-11-arm
             jar: windows-arm64
+            distribution: zulu
           - runner: macos-latest
             jar: macos-arm64
+            distribution: temurin
     steps:
       - uses: actions/checkout@v7
       - name: Download jar files
@@ -78,7 +85,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           java-version: '25'
-          distribution: 'temurin'
+          distribution: ${{ matrix.distribution }}
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
       - name: Test platform jar
