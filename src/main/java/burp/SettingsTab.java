@@ -47,7 +47,6 @@ public class SettingsTab {
 
     private static final String PROXY_NONE = "None";
     private static final String PROFILE_DEFAULT = "default";
-    private static final int SIDEBAR_WIDTH = 200;
 
     private final Settings settings;
 
@@ -57,9 +56,11 @@ public class SettingsTab {
     private JComponent root;
 
     private JLabel labelRelayValue;
+    private JLabel labelRelaySub;
     private JLabel labelCapturedValue;
+    private JLabel labelCapturedSub;
     private JLabel labelEffectiveValue;
-    private JButton buttonCopyCaptured;
+    private JLabel labelEffectiveSub;
     private JLabel labelStatus;
 
     private JComboBox<String> comboBoxProfileFamily;
@@ -75,7 +76,6 @@ public class SettingsTab {
     private JCheckBox checkBoxUseInterceptedFingerprint;
     private JTextField textFieldInterceptProxyAddress;
     private JTextField textFieldBurpProxyAddress;
-    private JLabel labelBurpProxyState;
     private JLabel labelCapturedFingerprint;
 
     private JTextField textFieldSpoofProxyAddress;
@@ -108,48 +108,65 @@ public class SettingsTab {
     }
 
     private JComponent buildRoot() {
-        var panel = new JPanel(new BorderLayout(0, 0));
+        var panel = new JPanel(new BorderLayout(0, 10));
         panel.setBorder(new EmptyBorder(12, 12, 12, 12));
 
         var scroll = new JScrollPane(buildContent());
         scroll.setBorder(null);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
 
-        panel.add(buildSidebar(), BorderLayout.WEST);
+        panel.add(buildStatusCards(), BorderLayout.NORTH);
         panel.add(scroll, BorderLayout.CENTER);
+        panel.add(buildSaveBar(), BorderLayout.SOUTH);
         return panel;
     }
 
-    private JPanel buildSidebar() {
-        var sidebar = new JPanel();
-        sidebar.setLayout(new BoxLayout(sidebar, BoxLayout.Y_AXIS));
-        sidebar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 0, 1, Color.LIGHT_GRAY),
-                new EmptyBorder(0, 0, 0, 14)));
-        sidebar.setPreferredSize(new Dimension(SIDEBAR_WIDTH, 240));
+    /**
+     * The three things worth knowing before touching any setting, pinned above the scroll
+     * area so they stay visible while the form scrolls.
+     */
+    private JPanel buildStatusCards() {
+        var row = new JPanel(new GridLayout(1, 3, 10, 0));
 
-        stack(sidebar, heading("Status"), 6);
-        labelRelayValue = sidebarValue(" ");
-        stack(sidebar, sidebarRow("Relay", labelRelayValue), 6);
-        labelCapturedValue = sidebarValue(" ");
-        stack(sidebar, sidebarRow("Captured", labelCapturedValue), 6);
-        labelEffectiveValue = sidebarValue(" ");
-        stack(sidebar, sidebarRow("Effective", labelEffectiveValue), 10);
+        labelRelayValue = valueLabel(" ");
+        labelRelaySub = smallLabel();
+        labelCapturedValue = valueLabel(" ");
+        labelCapturedSub = smallLabel();
+        labelEffectiveValue = valueLabel(" ");
+        labelEffectiveSub = smallLabel();
 
-        buttonCopyCaptured = new JButton("Copy captured hex");
-        buttonCopyCaptured.setToolTipText("Copy the captured ClientHello to the clipboard, ready to paste into the custom ClientHello field.");
-        buttonCopyCaptured.addActionListener(e -> copyCapturedHello());
-        stack(sidebar, buttonCopyCaptured, 16);
+        row.add(statusCard("Relay", labelRelayValue, labelRelaySub));
+        row.add(statusCard("Captured", labelCapturedValue, labelCapturedSub));
+        row.add(statusCard("Effective", labelEffectiveValue, labelEffectiveSub));
+        return row;
+    }
 
-        stack(sidebar, heading("Traffic path"), 6);
-        for (var hop : new String[]{"Browser", "-> 8886 relay", "-> 8080 Burp", "-> 8887 spoof", "Target"}) {
-            var label = new JLabel(hop);
-            label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
-            label.setForeground(hop.startsWith("->") ? disabledColor() : label.getForeground());
-            stack(sidebar, label, 0);
-        }
+    private static JPanel statusCard(String caption, JLabel value, JLabel sub) {
+        var card = new JPanel(new GridBagLayout());
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Color.LIGHT_GRAY),
+                new EmptyBorder(8, 10, 8, 10)));
 
-        sidebar.add(Box.createVerticalGlue());
+        var gc = new GridBagConstraints();
+        gc.gridx = 0;
+        gc.weightx = 1;
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.anchor = GridBagConstraints.WEST;
+
+        gc.gridy = 0;
+        gc.insets = new Insets(0, 0, 3, 0);
+        card.add(captionLabel(caption), gc);
+        gc.gridy = 1;
+        gc.insets = new Insets(0, 0, 2, 0);
+        card.add(value, gc);
+        gc.gridy = 2;
+        gc.insets = new Insets(0, 0, 0, 0);
+        card.add(sub, gc);
+        return card;
+    }
+
+    private JPanel buildSaveBar() {
+        var bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
 
         var buttonSave = new JButton("Save");
         buttonSave.addActionListener(e -> saveAll());
@@ -157,17 +174,30 @@ public class SettingsTab {
         buttonRefresh.setToolTipText("Re-read the relay state and re-test the addresses.");
         buttonRefresh.addActionListener(e -> refreshStatus());
 
-        stack(sidebar, buttonSave, 6);
-        stack(sidebar, buttonRefresh, 8);
-
         labelStatus = smallLabel();
-        stack(sidebar, labelStatus, 0);
-
-        return sidebar;
+        bar.add(buttonSave);
+        bar.add(buttonRefresh);
+        bar.add(labelStatus);
+        return bar;
     }
 
     private JPanel buildContent() {
         var form = new Form();
+
+        var pathBanner = new JPanel(new GridBagLayout());
+        var bannerGc = new GridBagConstraints();
+        bannerGc.gridx = 0;
+        bannerGc.weightx = 1;
+        bannerGc.fill = GridBagConstraints.HORIZONTAL;
+        bannerGc.anchor = GridBagConstraints.WEST;
+        bannerGc.gridy = 0;
+        bannerGc.insets = new Insets(0, 0, 4, 0);
+        pathBanner.add(pathChain(), bannerGc);
+        bannerGc.gridy = 1;
+        bannerGc.insets = new Insets(0, 0, 0, 0);
+        pathBanner.add(captionLabel("Point the browser's proxy at the relay so its ClientHello can be captured. "
+                + "Burp forwards every request to the spoof server, which is where the TLS handshake actually happens."), bannerGc);
+        form.field(pathBanner);
 
         form.section("Fingerprint");
         form.caption("Profile");
@@ -274,8 +304,13 @@ public class SettingsTab {
         textFieldBurpProxyAddress.setToolTipText("Address of Burp's own proxy listener, which the relay forwards to. The Extensions API cannot list listeners, so this is filled in by hand.");
         form.field(textFieldBurpProxyAddress);
 
-        labelBurpProxyState = smallLabel();
-        form.field(labelBurpProxyState);
+        var copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        copyRow.setOpaque(false);
+        var buttonCopyCaptured = new JButton("Copy captured hex");
+        buttonCopyCaptured.setToolTipText("Copy the captured ClientHello to the clipboard, ready to paste into the field above.");
+        buttonCopyCaptured.addActionListener(e -> copyCapturedHello());
+        copyRow.add(buttonCopyCaptured);
+        form.field(copyRow);
 
         labelCapturedFingerprint = new JLabel(" ");
         labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
@@ -346,6 +381,25 @@ public class SettingsTab {
         form.field(panelEndpoint);
 
         return form.build();
+    }
+
+    private static JPanel pathChain() {
+        var row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        row.setOpaque(false);
+
+        row.add(boldLabel("Browser"));
+        row.add(captionLabel(">"));
+        row.add(monoLabel("8886"));
+        row.add(captionLabel("relay"));
+        row.add(captionLabel(">"));
+        row.add(monoLabel("8080"));
+        row.add(captionLabel("Burp"));
+        row.add(captionLabel(">"));
+        row.add(monoLabel("8887"));
+        row.add(captionLabel("spoof"));
+        row.add(captionLabel(">"));
+        row.add(boldLabel("Target"));
+        return row;
     }
 
     private void load() {
@@ -456,18 +510,18 @@ public class SettingsTab {
             return;
         }
 
-        var versions = versionsByFamily.get(familyOf(selectedProfile()));
+        var profile = selectedProfile();
+        var versions = versionsByFamily.get(familyOf(profile));
         if (versions == null || versions.isEmpty()) {
             labelFingerprintHint.setText(" ");
             return;
         }
 
-        var selected = suffixOf(selectedProfile());
-        if (versions.get(0).equals(selected)) {
+        if (versions.get(0).equals(suffixOf(profile))) {
             labelFingerprintHint.setText("newest of its family");
             labelFingerprintHint.setForeground(SUCCESS);
         } else {
-            labelFingerprintHint.setText("older than " + familyOf(selectedProfile()) + "_" + versions.get(0));
+            labelFingerprintHint.setText("older than " + familyOf(profile) + "_" + versions.get(0));
             labelFingerprintHint.setForeground(WARNING);
         }
     }
@@ -497,27 +551,32 @@ public class SettingsTab {
         var intercepted = settings.getUseInterceptedFingerprint();
 
         String source;
+        String detail;
         if (intercepted && lastCapturedLength > 0) {
             source = "intercepted";
-        } else if (intercepted && !hex.isEmpty()) {
-            source = "custom hex";
+            detail = "beats hex and profile";
         } else if (!hex.isEmpty()) {
             source = "custom hex";
+            detail = intercepted ? "nothing captured yet" : "beats profile";
+        } else if (intercepted) {
+            source = "profile";
+            detail = "nothing captured yet";
         } else {
             source = "profile";
+            detail = "no override set";
         }
 
         labelEffectiveValue.setText(source);
+        labelEffectiveSub.setText(detail);
 
         var unsaved = !profile.equals(selectedProfile())
                 || !hex.equals(textAreaHexClientHello.getText().trim())
                 || intercepted != checkBoxUseInterceptedFingerprint.isSelected();
         if (unsaved) {
             labelEffectiveValue.setForeground(WARNING);
-            labelEffectiveValue.setToolTipText("The form has unsaved changes; the next request still uses the saved settings.");
+            labelEffectiveSub.setText("unsaved changes");
         } else {
             labelEffectiveValue.setForeground(UIManager.getColor("Label.foreground"));
-            labelEffectiveValue.setToolTipText(null);
         }
     }
 
@@ -530,12 +589,27 @@ public class SettingsTab {
             return " ";
         }
         try {
-            var compact = hexText.replaceAll("\\s", "");
-            var fingerprint = ClientHelloFingerprint.parse(java.util.HexFormat.of().parseHex(compact));
+            var fingerprint = parseHello(hexText);
             return "ja3 " + fingerprint.ja3() + "    ja4 " + fingerprint.ja4();
         } catch (RuntimeException e) {
             return reportErrors ? "cannot parse ClientHello: " + e.getMessage() : " ";
         }
+    }
+
+    private static String describeJa4(String hexText) {
+        if (hexText == null || hexText.isBlank()) {
+            return " ";
+        }
+        try {
+            return "ja4 " + parseHello(hexText).ja4();
+        } catch (RuntimeException e) {
+            return " ";
+        }
+    }
+
+    private static ClientHelloFingerprint parseHello(String hexText) {
+        var compact = hexText.replaceAll("\\s", "");
+        return ClientHelloFingerprint.parse(java.util.HexFormat.of().parseHex(compact));
     }
 
     private void updateProxyFields() {
@@ -685,12 +759,12 @@ public class SettingsTab {
             return;
         }
 
-        checkReachable(settings.getBurpProxyAddress(), labelBurpProxyState);
+        checkReachable(settings.getBurpProxyAddress(), labelRelaySub, "Burp " + settings.getBurpProxyAddress() + " ");
 
         if (selectedProxyScheme().isEmpty()) {
             labelProxyReachability.setText(" ");
         } else {
-            checkReachable(textFieldProxyHost.getText().trim() + ":" + spinnerProxyPort.getValue(), labelProxyReachability);
+            checkReachable(textFieldProxyHost.getText().trim() + ":" + spinnerProxyPort.getValue(), labelProxyReachability, "");
         }
 
         boolean running;
@@ -701,10 +775,13 @@ public class SettingsTab {
             captured = ServerLibrary.INSTANCE.GetInterceptedClientHelloLength();
             capturedHello = ServerLibrary.INSTANCE.GetInterceptedClientHello();
         } catch (Throwable t) {
-            labelRelayValue.setText("native library unavailable");
+            labelRelayValue.setText("unavailable");
             labelRelayValue.setForeground(DANGER);
+            labelRelaySub.setText("native library missing");
             labelCapturedValue.setText(" ");
+            labelCapturedSub.setText(" ");
             labelEffectiveValue.setText(" ");
+            labelEffectiveSub.setText(" ");
             labelCapturedFingerprint.setText(" ");
             return;
         }
@@ -712,7 +789,7 @@ public class SettingsTab {
         lastCapturedLength = captured;
 
         if (running) {
-            labelRelayValue.setText("listening on " + settings.getInterceptProxyAddress());
+            labelRelayValue.setText("listening :" + portOf(settings.getInterceptProxyAddress()));
             labelRelayValue.setForeground(SUCCESS);
         } else {
             labelRelayValue.setText("not listening");
@@ -722,14 +799,24 @@ public class SettingsTab {
         if (captured > 0) {
             labelCapturedValue.setText(captured + " hex");
             labelCapturedValue.setForeground(UIManager.getColor("Label.foreground"));
+            labelCapturedSub.setText(describeJa4(capturedHello));
             labelCapturedFingerprint.setText(describeFingerprint(capturedHello, true));
         } else {
             labelCapturedValue.setText("none yet");
             labelCapturedValue.setForeground(disabledColor());
+            labelCapturedSub.setText("browse through the relay once");
             labelCapturedFingerprint.setText(" ");
         }
 
         updateEffectiveFingerprint();
+    }
+
+    private static String portOf(String address) {
+        if (address == null) {
+            return "?";
+        }
+        var separator = address.lastIndexOf(':');
+        return separator < 0 ? address : address.substring(separator + 1);
     }
 
     private void copyCapturedHello() {
@@ -743,7 +830,7 @@ public class SettingsTab {
 
             Toolkit.getDefaultToolkit().getSystemClipboard()
                     .setContents(new StringSelection(hex), null);
-            labelStatus.setText("copied " + hex.length() + " hex");
+            labelStatus.setText("copied " + hex.length() + " hex characters");
             labelStatus.setForeground(SUCCESS);
         } catch (Throwable t) {
             labelStatus.setText("copy failed");
@@ -751,23 +838,23 @@ public class SettingsTab {
         }
     }
 
-    private void checkReachable(String address, JLabel label) {
+    private void checkReachable(String address, JLabel label, String prefix) {
         if (label == null) {
             return;
         }
         if (parseAddress(address) == null) {
-            label.setText("address not set");
+            label.setText(prefix + "address not set");
             label.setForeground(disabledColor());
             return;
         }
 
-        label.setText("checking...");
+        label.setText(prefix + "checking...");
         label.setForeground(disabledColor());
 
         new Thread(() -> {
             var reachable = isReachable(address, 800);
             SwingUtilities.invokeLater(() -> {
-                label.setText(reachable ? "reachable" : "not reachable");
+                label.setText(prefix + (reachable ? "reachable" : "not reachable"));
                 label.setForeground(reachable ? SUCCESS : DANGER);
             });
         }, "awesome-tls-reachability").start();
@@ -998,12 +1085,6 @@ public class SettingsTab {
         return color == null ? Color.GRAY : color;
     }
 
-    private static JLabel heading(String text) {
-        var label = new JLabel(text);
-        label.setFont(label.getFont().deriveFont(Font.BOLD, 12f));
-        return label;
-    }
-
     private static JLabel captionLabel(String text) {
         var label = new JLabel(text);
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 11f));
@@ -1017,28 +1098,22 @@ public class SettingsTab {
         return label;
     }
 
-    private static JLabel sidebarValue(String text) {
+    private static JLabel valueLabel(String text) {
         var label = new JLabel(text);
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 12f));
         return label;
     }
 
-    private static JPanel sidebarRow(String caption, JLabel value) {
-        var panel = new JPanel(new BorderLayout(0, 1));
-        panel.setOpaque(false);
-        panel.add(captionLabel(caption), BorderLayout.NORTH);
-        panel.add(value, BorderLayout.CENTER);
-        return panel;
+    private static JLabel boldLabel(String text) {
+        var label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 12f));
+        return label;
     }
 
-    private static void stack(JPanel panel, JComponent component, int gap) {
-        component.setAlignmentX(Component.LEFT_ALIGNMENT);
-        var preferred = component.getPreferredSize();
-        component.setMaximumSize(new Dimension(Integer.MAX_VALUE, preferred.height));
-        panel.add(component);
-        if (gap > 0) {
-            panel.add(Box.createVerticalStrut(gap));
-        }
+    private static JLabel monoLabel(String text) {
+        var label = new JLabel(text);
+        label.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        return label;
     }
 
     // Number editors right-align their text field, which looks wrong in a form where
@@ -1077,7 +1152,7 @@ public class SettingsTab {
         private int row;
 
         Form() {
-            panel.setBorder(new EmptyBorder(0, 14, 0, 0));
+            panel.setBorder(new EmptyBorder(0, 0, 0, 8));
         }
 
         Form section(String title) {
