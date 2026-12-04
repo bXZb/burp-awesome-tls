@@ -75,7 +75,6 @@ public class SettingsTab {
     private JCheckBox checkBoxUseInterceptedFingerprint;
     private JTextField textFieldInterceptProxyAddress;
     private JTextField textFieldBurpProxyAddress;
-    private JLabel labelCapturedFingerprint;
 
     private JTextField textFieldSpoofProxyAddress;
     private JSpinner spinnerHttpTimeout;
@@ -134,33 +133,86 @@ public class SettingsTab {
         labelEffectiveValue = valueLabel(" ");
         labelEffectiveSub = smallLabel();
 
-        row.add(statusCard("Relay", labelRelayValue, labelRelaySub));
-        row.add(statusCard("Captured", labelCapturedValue, labelCapturedSub));
-        row.add(statusCard("Effective", labelEffectiveValue, labelEffectiveSub));
+        var copy = copyButton();
+        copy.addActionListener(e -> copyCapturedHello());
+
+        row.add(statusCard("Relay", labelRelayValue, labelRelaySub, null));
+        row.add(statusCard("Captured", labelCapturedValue, labelCapturedSub, copy));
+        row.add(statusCard("Effective", labelEffectiveValue, labelEffectiveSub, null));
         return row;
     }
 
-    private static JPanel statusCard(String caption, JLabel value, JLabel sub) {
+    private static JButton copyButton() {
+        var button = new JButton(new CopyIcon());
+        button.setToolTipText("Copy the captured ClientHello to the clipboard.");
+        button.setBorderPainted(false);
+        button.setContentAreaFilled(false);
+        button.setFocusable(false);
+        button.setMargin(new Insets(0, 2, 0, 2));
+        return button;
+    }
+
+    /** Two overlapping rectangles, drawn rather than shipped as an image. */
+    private static final class CopyIcon implements Icon {
+        @Override
+        public void paintIcon(Component component, Graphics graphics, int x, int y) {
+            var g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(component.getForeground());
+            g.drawRect(x + 1, y + 1, 8, 9);
+            g.drawRect(x + 4, y + 4, 8, 9);
+            g.dispose();
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 14;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 14;
+        }
+    }
+
+    private static JPanel statusCard(String caption, JLabel value, JLabel sub, JComponent trailing) {
         var card = new JPanel(new GridBagLayout());
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(Color.LIGHT_GRAY),
                 new EmptyBorder(8, 10, 8, 10)));
 
         var gc = new GridBagConstraints();
-        gc.gridx = 0;
+        gc.gridy = 0;
         gc.weightx = 1;
+        gc.weighty = 0;
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.anchor = GridBagConstraints.WEST;
-
-        gc.gridy = 0;
         gc.insets = new Insets(0, 0, 3, 0);
         card.add(captionLabel(caption), gc);
-        gc.gridy = 1;
-        gc.insets = new Insets(0, 0, 2, 0);
-        card.add(value, gc);
-        gc.gridy = 2;
-        gc.insets = new Insets(0, 0, 0, 0);
-        card.add(sub, gc);
+
+        if (trailing != null) {
+            var trailingGc = new GridBagConstraints();
+            trailingGc.gridx = 1;
+            trailingGc.gridy = 0;
+            trailingGc.weightx = 0;
+            trailingGc.anchor = GridBagConstraints.NORTHEAST;
+            trailingGc.insets = new Insets(0, 4, 0, 0);
+            card.add(trailing, trailingGc);
+        }
+
+        var bodyGc = new GridBagConstraints();
+        bodyGc.gridx = 0;
+        bodyGc.gridwidth = 2;
+        bodyGc.weightx = 1;
+        bodyGc.fill = GridBagConstraints.HORIZONTAL;
+        bodyGc.anchor = GridBagConstraints.WEST;
+
+        bodyGc.gridy = 1;
+        bodyGc.insets = new Insets(0, 0, 2, 0);
+        card.add(value, bodyGc);
+        bodyGc.gridy = 2;
+        bodyGc.insets = new Insets(0, 0, 0, 0);
+        card.add(sub, bodyGc);
         return card;
     }
 
@@ -182,21 +234,6 @@ public class SettingsTab {
 
     private JPanel buildContent() {
         var form = new Form();
-
-        var pathBanner = new JPanel(new GridBagLayout());
-        var bannerGc = new GridBagConstraints();
-        bannerGc.gridx = 0;
-        bannerGc.weightx = 1;
-        bannerGc.fill = GridBagConstraints.HORIZONTAL;
-        bannerGc.anchor = GridBagConstraints.WEST;
-        bannerGc.gridy = 0;
-        bannerGc.insets = new Insets(0, 0, 4, 0);
-        pathBanner.add(pathChain(), bannerGc);
-        bannerGc.gridy = 1;
-        bannerGc.insets = new Insets(0, 0, 0, 0);
-        pathBanner.add(captionLabel("Point the browser's proxy at the relay so its ClientHello can be captured. "
-                + "Burp forwards every request to the spoof server, which is where the TLS handshake actually happens."), bannerGc);
-        form.field(pathBanner);
 
         form.section("Fingerprint");
         form.caption("Profile");
@@ -269,7 +306,7 @@ public class SettingsTab {
         labelHexFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
         form.field(labelHexFingerprint);
 
-        form.section("Intercept a real browser");
+        form.divider();
         checkBoxUseInterceptedFingerprint = new JCheckBox("Use intercepted TLS fingerprint");
         checkBoxUseInterceptedFingerprint.setToolTipText("Capture the ClientHello of whatever browser connects to the relay and replay it outbound. Wins over everything else.");
         checkBoxUseInterceptedFingerprint.addActionListener(e -> updateEffectiveFingerprint());
@@ -284,18 +321,6 @@ public class SettingsTab {
         textFieldBurpProxyAddress = new JTextField();
         textFieldBurpProxyAddress.setToolTipText("Address of Burp's own proxy listener, which the relay forwards to. The Extensions API cannot list listeners, so this is filled in by hand.");
         form.field(textFieldBurpProxyAddress);
-
-        var copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        copyRow.setOpaque(false);
-        var buttonCopyCaptured = new JButton("Copy captured hex");
-        buttonCopyCaptured.setToolTipText("Copy the captured ClientHello to the clipboard, ready to paste into the field above.");
-        buttonCopyCaptured.addActionListener(e -> copyCapturedHello());
-        copyRow.add(buttonCopyCaptured);
-        form.field(copyRow);
-
-        labelCapturedFingerprint = new JLabel(" ");
-        labelCapturedFingerprint.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        form.field(labelCapturedFingerprint);
 
         form.section("Server and outbound");
         form.caption("Listen address (restart required)");
@@ -362,25 +387,6 @@ public class SettingsTab {
         form.field(panelEndpoint);
 
         return form.build();
-    }
-
-    private static JPanel pathChain() {
-        var row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        row.setOpaque(false);
-
-        row.add(boldLabel("Browser"));
-        row.add(captionLabel(">"));
-        row.add(monoLabel("8886"));
-        row.add(captionLabel("relay"));
-        row.add(captionLabel(">"));
-        row.add(monoLabel("8080"));
-        row.add(captionLabel("Burp"));
-        row.add(captionLabel(">"));
-        row.add(monoLabel("8887"));
-        row.add(captionLabel("spoof"));
-        row.add(captionLabel(">"));
-        row.add(boldLabel("Target"));
-        return row;
     }
 
     private void load() {
@@ -490,7 +496,7 @@ public class SettingsTab {
         }
         var text = textAreaHexClientHello.getText().trim();
         labelHexCount.setText(text.isEmpty() ? "empty" : text.length() + " characters");
-        labelHexFingerprint.setText(describeFingerprint(text, false));
+        labelHexFingerprint.setText(describeFingerprint(text));
         updateEffectiveFingerprint();
     }
 
@@ -540,9 +546,10 @@ public class SettingsTab {
 
     /**
      * Derives JA3 and JA4 from a hex ClientHello locally. No network request, no
-     * dependency on tls.peet.ws being reachable.
+     * dependency on tls.peet.ws being reachable. A partial paste stays blank rather
+     * than flashing an error on every keystroke.
      */
-    private static String describeFingerprint(String hexText, boolean reportErrors) {
+    private static String describeFingerprint(String hexText) {
         if (hexText == null || hexText.isBlank()) {
             return " ";
         }
@@ -550,7 +557,7 @@ public class SettingsTab {
             var fingerprint = parseHello(hexText);
             return "ja3 " + fingerprint.ja3() + "    ja4 " + fingerprint.ja4();
         } catch (RuntimeException e) {
-            return reportErrors ? "cannot parse ClientHello: " + e.getMessage() : " ";
+            return " ";
         }
     }
 
@@ -740,7 +747,6 @@ public class SettingsTab {
             labelCapturedSub.setText(" ");
             labelEffectiveValue.setText(" ");
             labelEffectiveSub.setText(" ");
-            labelCapturedFingerprint.setText(" ");
             return;
         }
 
@@ -758,12 +764,10 @@ public class SettingsTab {
             labelCapturedValue.setText(captured + " hex");
             labelCapturedValue.setForeground(UIManager.getColor("Label.foreground"));
             labelCapturedSub.setText(describeJa4(capturedHello));
-            labelCapturedFingerprint.setText(describeFingerprint(capturedHello, true));
         } else {
             labelCapturedValue.setText("none yet");
             labelCapturedValue.setForeground(disabledColor());
             labelCapturedSub.setText("browse through the relay once");
-            labelCapturedFingerprint.setText(" ");
         }
 
         updateEffectiveFingerprint();
@@ -1062,18 +1066,6 @@ public class SettingsTab {
         return label;
     }
 
-    private static JLabel boldLabel(String text) {
-        var label = new JLabel(text);
-        label.setFont(label.getFont().deriveFont(Font.BOLD, 12f));
-        return label;
-    }
-
-    private static JLabel monoLabel(String text) {
-        var label = new JLabel(text);
-        label.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        return label;
-    }
-
     // Number editors right-align their text field, which looks wrong in a form where
     // every other value starts at the left edge.
     private static void alignLeft(JSpinner spinner) {
@@ -1120,6 +1112,15 @@ public class SettingsTab {
                     BorderFactory.createMatteBorder(1, 0, 0, 0, Color.LIGHT_GRAY),
                     new EmptyBorder(12, 0, 6, 0)));
             add(label, 0);
+            return this;
+        }
+
+        /** A rule without a heading, for a block that does not need naming. */
+        Form divider() {
+            var rule = new JPanel();
+            rule.setOpaque(false);
+            rule.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Color.LIGHT_GRAY));
+            add(rule, 10);
             return this;
         }
 
