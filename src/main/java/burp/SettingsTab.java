@@ -66,7 +66,6 @@ public class SettingsTab {
     private JComboBox<String> comboBoxProfileFamily;
     private JComboBox<String> comboBoxProfileVersion;
     private JLabel labelFingerprintWarning;
-    private JLabel labelFingerprintHint;
     private JButton buttonTest;
     private JLabel labelTestResult;
     private JTextArea textAreaHexClientHello;
@@ -207,10 +206,7 @@ public class SettingsTab {
 
         comboBoxProfileVersion = new JComboBox<>();
         comboBoxProfileVersion.setToolTipText("Version to impersonate, newest first.");
-        comboBoxProfileVersion.addActionListener(e -> {
-            updateFingerprintHint();
-            updateEffectiveFingerprint();
-        });
+        comboBoxProfileVersion.addActionListener(e -> updateEffectiveFingerprint());
 
         buttonTest = new JButton("Test");
         buttonTest.setToolTipText("Send a request through the pipeline as currently configured in this form, saved or not, and report the JA3 and JA4.");
@@ -229,9 +225,6 @@ public class SettingsTab {
 
         labelFingerprintWarning = smallLabel();
         form.field(labelFingerprintWarning);
-
-        labelFingerprintHint = smallLabel();
-        form.field(labelFingerprintHint);
 
         labelTestResult = new JLabel(" ");
         labelTestResult.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
@@ -400,7 +393,6 @@ public class SettingsTab {
 
         populateProfiles();
         selectProfile(settings.getFingerprint());
-        updateFingerprintHint();
         loadProxyUrl(settings.getExternalProxyUrl());
         updateProxyFields();
         onHexChanged();
@@ -461,7 +453,6 @@ public class SettingsTab {
             comboBoxProfileVersion.setEnabled(true);
         }
 
-        updateFingerprintHint();
         updateEffectiveFingerprint();
     }
 
@@ -491,27 +482,6 @@ public class SettingsTab {
         }
         var version = (String) comboBoxProfileVersion.getSelectedItem();
         return version == null ? family : family + "_" + version;
-    }
-
-    private void updateFingerprintHint() {
-        if (labelFingerprintHint == null) {
-            return;
-        }
-
-        var profile = selectedProfile();
-        var versions = versionsByFamily.get(familyOf(profile));
-        if (versions == null || versions.isEmpty()) {
-            labelFingerprintHint.setText(" ");
-            return;
-        }
-
-        if (versions.get(0).equals(suffixOf(profile))) {
-            // The list is already ordered newest first; saying so adds nothing.
-            labelFingerprintHint.setText(" ");
-        } else {
-            labelFingerprintHint.setText("older than " + familyOf(profile) + "_" + versions.get(0));
-            labelFingerprintHint.setForeground(WARNING);
-        }
     }
 
     private void onHexChanged() {
