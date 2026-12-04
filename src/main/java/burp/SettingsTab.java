@@ -211,18 +211,6 @@ public class SettingsTab {
             updateFingerprintHint();
             updateEffectiveFingerprint();
         });
-        comboBoxProfileVersion.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                                                          boolean isSelected, boolean cellHasFocus) {
-                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-                // index is -1 for the closed combo, 0 for the first entry of the popup.
-                if (index == 0 && value != null) {
-                    setText(value + " (newest)");
-                }
-                return this;
-            }
-        });
 
         buttonTest = new JButton("Test");
         buttonTest.setToolTipText("Send a request through the pipeline as currently configured in this form, saved or not, and report the JA3 and JA4.");
@@ -518,8 +506,8 @@ public class SettingsTab {
         }
 
         if (versions.get(0).equals(suffixOf(profile))) {
-            labelFingerprintHint.setText("newest of its family");
-            labelFingerprintHint.setForeground(SUCCESS);
+            // The list is already ordered newest first; saying so adds nothing.
+            labelFingerprintHint.setText(" ");
         } else {
             labelFingerprintHint.setText("older than " + familyOf(profile) + "_" + versions.get(0));
             labelFingerprintHint.setForeground(WARNING);
